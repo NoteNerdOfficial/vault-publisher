@@ -34,6 +34,13 @@ export interface TerminusSite {
    * when the file behind the page changes. Older Terminus ignores it.
    */
   refresh(pageUrl: string): Promise<void>;
+  /**
+   * Whether a change to a vault file behind a page needs a reload: false
+   * when Edit mode made it, since its page changed itself already and a
+   * reload would lose the user's place. Older Terminus ignores it and
+   * reloads.
+   */
+  shouldReload(pageUrl: string, vaultPath: string): Promise<boolean>;
 }
 
 /** Terminus's API, version 1 or later, or null. */

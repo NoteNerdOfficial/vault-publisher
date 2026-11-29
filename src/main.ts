@@ -1,5 +1,6 @@
 import { DEFAULT_EDITOR, editorChoice, editorLink } from "./overlay/editorLinks";
 import { DEFAULT_CHANGE_REQUESTS_FOLDER, noteName, noteText } from "./overlay/changeRequest";
+import { OwnWrites } from "./overlay/ownWrites";
 import { App, Notice, Plugin, TFile, apiVersion, normalizePath, type Events } from "obsidian";
 import { diagnoseRender } from "./render/diagnose";
 import { createRenderHost, renderFile, RenderedNote } from "./render/renderNote";
@@ -481,6 +482,8 @@ export default class VaultPublisherPlugin extends Plugin {
   private previewSources: Map<string, string> | null = null;
   /** Withdraws the preview from Terminus's browser; null while not offered. */
   private terminusUnregister: (() => void) | null = null;
+  /** What Edit mode last wrote, for telling Terminus a page shows it already. */
+  private readonly ownWrites = new OwnWrites();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -608,6 +611,18 @@ export default class VaultPublisherPlugin extends Plugin {
         const built = await this.app.vault.adapter.stat(normalizePath(`${PREVIEW_FOLDER}/${path}`));
         if (built && built.mtime >= file.stat.mtime) return;
         await this.rebuildPreview();
+      },
+      // Edit mode changes its page in place as it writes the file, so a
+      // reload for that write would only lose the user's place: the slide
+      // they're on, how far down they've scrolled. Anything else that
+      // changes the file still reloads it.
+      shouldReload: async (_pageUrl, vaultPath) => {
+        const adapter = this.app.vault.adapter;
+        const path = normalizePath(vaultPath);
+        const own = await this.ownWrites.isOwn(path, async () =>
+          (await adapter.exists(path)) ? adapter.read(path) : null,
+        );
+        return !own;
       },
     });
   }
@@ -1410,9 +1425,15 @@ export default class VaultPublisherPlugin extends Plugin {
       sourceFor: (previewPath) => this.previewSources?.get(previewPath.replace(/^\/+/, "")) ?? null,
       readSource: async (vaultPath) =>
         (await adapter.exists(vaultPath)) ? adapter.read(vaultPath) : null,
-      writeSource: (vaultPath, text) => adapter.write(vaultPath, text),
-      writePreview: (previewPath, text) =>
-        adapter.write(normalizePath(`${PREVIEW_FOLDER}/${previewPath}`), text),
+      writeSource: (vaultPath, text) => {
+        this.ownWrites.note(normalizePath(vaultPath), text);
+        return adapter.write(vaultPath, text);
+      },
+      writePreview: (previewPath, text) => {
+        const path = normalizePath(`${PREVIEW_FOLDER}/${previewPath}`);
+        this.ownWrites.note(path, text);
+        return adapter.write(path, text);
+      },
       backup: async (vaultPath, text) => {
         const dir = backups();
         if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
@@ -1420,7 +1441,9 @@ export default class VaultPublisherPlugin extends Plugin {
         // Flattened, and not ending in .html, so a backup is never itself
         // picked up and published as a page.
         const name = `${stamp} ${vaultPath.replace(/\//g, "__")}.bak`;
-        await adapter.write(normalizePath(`${dir}/${name}`), text);
+        const path = normalizePath(`${dir}/${name}`);
+        this.ownWrites.note(path, text);
+        await adapter.write(path, text);
       },
       images: async (vaultPath) => {
         const dir = vaultPath.includes("/") ? vaultPath.slice(0, vaultPath.lastIndexOf("/") + 1) : "";
