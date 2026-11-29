@@ -180,6 +180,7 @@ describe("how the panel is ordered", () => {
       "GitHub",
       "Password",
       "On startup",
+      "Support",
       "Related plugins",
     ]);
     // Review appears below GitHub once there is an overlay to configure.
@@ -193,6 +194,7 @@ describe("how the panel is ordered", () => {
       "Comments and editing",
       "Issue tracker (preview builds only)",
       "On startup",
+      "Support",
       "Related plugins",
     ]);
   });
@@ -211,6 +213,7 @@ describe("how the panel is ordered", () => {
       // rearrange itself as setup progresses.
       "Password",
       "On startup",
+      "Support",
       "Related plugins",
     ]);
   });
@@ -1325,11 +1328,12 @@ describe("how the panel collapses", () => {
       .filter((node) => node.hasAttribute("open"))
       .map((node) => node.querySelector(".setting-item-name")?.textContent ?? "");
 
-  it("opens the working loop, the two sections setup needs, and related plugins", () => {
+  it("opens the working loop, the two sections setup needs, support and related plugins", () => {
     expect(openNames(render())).toEqual([
       "Preview and publish",
       "What to publish",
       "GitHub",
+      "Support",
       "Related plugins",
     ]);
   });

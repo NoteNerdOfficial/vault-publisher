@@ -418,6 +418,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
     this.renderReview(containerEl);
     this.renderRelay(containerEl);
     this.renderAutomation(containerEl);
+    this.renderSupport(containerEl);
     this.renderRelatedPlugins(containerEl);
 
     this.restoreScroll(marks);
@@ -3423,6 +3424,19 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
   }
 
   // -- what else is worth having -------------------------------------------
+
+  /** A way to support the plugin, just above the related plugins. */
+  private renderSupport(container: HTMLElement): void {
+    const root = this.section(container, "Support", true);
+    new Setting(root)
+      .setName("Buy me a coffee")
+      .setDesc("Vault Publisher is free and built by one person. If it saves you time, a coffee helps keep it going.")
+      .addButton((btn) =>
+        btn.setButtonText("Buy me a coffee").onClick(() => {
+          openExternal("https://buymeacoffee.com/notenerd");
+        })
+      );
+  }
 
   /**
    * Other plugins that pair with this one.

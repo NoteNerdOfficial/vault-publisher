@@ -1,5 +1,7 @@
 # Vault Publisher
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/notenerd)
+
 Publishes an Obsidian vault as a static website, rendered by Obsidian itself.
 
 > [!TIP]
@@ -974,3 +976,7 @@ rather than trusted: anchoring in `overlayScript.test.ts`, labelling in
 - **dataviewjs is off by default** in Dataview's settings, and its errors would publish verbatim.
 - **Interactivity is lost.** Bases sorting, dataviewjs buttons and collapsed callouts are static once published.
 - **Scale is unproven.** A clean vault builds 7 notes in 1,690ms, but 7 notes is not 500, and a long publish session may degrade its own environment. This is the next thing to test.
+
+## Support
+
+Vault Publisher is free and built by one person. If it saves you time, you can [buy me a coffee](https://buymeacoffee.com/notenerd). It helps keep the plugin maintained.
