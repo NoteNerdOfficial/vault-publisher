@@ -3379,11 +3379,16 @@ export const OVERLAY_SCRIPT = `(function () {
     var y = atY === undefined ? window.innerHeight / 2 : atY;
     var docX = root.scrollLeft + x;
     var docY = root.scrollTop + y;
+    var anchor = zoomAnchor(x, y);
     zoomLevel = level;
-    zoomSheet.replaceSync(level === 1 ? "" : "body > :not(#osp-overlay-host) { zoom: " + level + " !important; }");
-    var r = level / was;
-    root.scrollLeft = docX * r - x;
-    root.scrollTop = docY * r - y;
+    paintZoom();
+    if (anchor) {
+      keepAnchor(anchor, x, y);
+    } else {
+      var r = level / was;
+      root.scrollLeft = docX * r - x;
+      root.scrollTop = docY * r - y;
+    }
     try {
       if (level === 1) sessionStorage.removeItem(ZOOM_KEY);
       else sessionStorage.setItem(ZOOM_KEY, String(level));
@@ -3394,11 +3399,162 @@ export const OVERLAY_SCRIPT = `(function () {
     } catch (e) {}
   }
 
+  /*
+   * The adopted sheet, from the level and the pan. Zoomed in, snapping and
+   * smooth scrolling are off: snapping would pull a pan back to a slide's
+   * edge, and a smooth scroll would leave a pan's step unfinished when the
+   * next one is measured.
+   */
+  function paintZoom() {
+    if (!zoomSheet) return;
+    var css = "";
+    if (zoomLevel !== 1) css = "body > :not(#osp-overlay-host) { zoom: " + zoomLevel + " !important; }";
+    if (zoomLevel > 1) css += " html, html * { scroll-snap-type: none !important; scroll-behavior: auto !important; }";
+    if (pan && pan.moved) {
+      css += " html, html * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }";
+    } else if (panHeld && zoomLevel > 1) {
+      css += " html, html * { cursor: grab !important; }";
+    }
+    zoomSheet.replaceSync(css);
+  }
+
+  /* --- moving around a zoomed page ----------------------------------- */
+
+  /*
+   * Zoomed in, the page is bigger than the window, and a deck or a
+   * one-screen layout usually has no scrolling of its own to get to the
+   * rest of it (overflow: hidden, 100vh sections). So while the level is
+   * over 100% the overlay does the scrolling: a wheel or a two-finger
+   * swipe moves the nearest thing under the pointer that can move that
+   * way, hidden overflow included, and the page itself last. Holding Space
+   * and dragging does the same with the pointer, as in Figma.
+   *
+   * Space alone keeps its meaning in Edit mode (use the page while held):
+   * a Space-click still reaches the page, and only a press that moves more
+   * than a few pixels becomes a pan, whose click is then swallowed.
+   */
+  var panHeld = false;
+  var pan = null;
+
+  function fromOverlay(event) {
+    return !!(event.composedPath && event.composedPath().indexOf(host) !== -1);
+  }
+
+  function typingInto() {
+    var a = document.activeElement;
+    if (a === host) a = shadow.activeElement;
+    return !!(a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT" || a.isContentEditable));
+  }
+
+  function roomToScroll(node, axis, delta) {
+    var style = window.getComputedStyle(node);
+    var overflow = axis === "x" ? style.overflowX : style.overflowY;
+    if (overflow === "visible" || overflow === "clip") return false;
+    if (axis === "x") {
+      return delta < 0 ? node.scrollLeft > 0 : node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+    }
+    return delta < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+  }
+
+  /*
+   * Scrolls by dx, dy from the element under the pointer outwards. A
+   * candidate that does not actually move (a body whose overflow went to
+   * the viewport says it has room and has none) is passed over.
+   */
+  function scrollAlong(start, dx, dy) {
+    var root = document.scrollingElement || document.documentElement;
+    var first = start && start.nodeType === 1 ? start : start && start.parentElement;
+    [["x", dx], ["y", dy]].forEach(function (step) {
+      var axis = step[0];
+      var delta = step[1];
+      if (!delta) return;
+      var prop = axis === "x" ? "scrollLeft" : "scrollTop";
+      for (var node = first; node && node !== root; node = node.parentElement) {
+        if (!roomToScroll(node, axis, delta)) continue;
+        var before = node[prop];
+        // Inside the zoomed content a scroll offset is in unzoomed pixels,
+        // so a screen pixel of swipe is a smaller step there. The body,
+        // which is not zoomed, is in screen pixels.
+        node[prop] = before + (node === document.body ? delta : delta / zoomLevel);
+        if (node[prop] !== before) return;
+      }
+      root[prop] = root[prop] + delta;
+    });
+  }
+
+  /*
+   * What is under the fingers when a zoom starts, as an element and where
+   * in it the point falls. Measuring the root's scroll alone kept the point
+   * only on pages the root scrolls; on a deck, whose slides scroll inside a
+   * container or not at all, the zoom ran off to the top-left. An element's
+   * own rect after the zoom says where the point went, whatever scrolls.
+   */
+  function zoomAnchor(x, y) {
+    var under = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
+    for (var i = 0; i < under.length; i++) {
+      var node = under[i];
+      if (node === host || host.contains(node)) continue;
+      if (node === document.documentElement || node === document.body) return null;
+      var rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      return charAnchor(node, x, y) || { el: node, fx: (x - rect.left) / rect.width, fy: (y - rect.top) / rect.height };
+    }
+    return null;
+  }
+
+  /*
+   * Over text, the character under the pointer: zoom re-wraps lines, so a
+   * word moves inside its paragraph and only the character itself says
+   * where the point went.
+   */
+  function charAnchor(el, x, y) {
+    if (!document.caretRangeFromPoint) return null;
+    try {
+      var caret = document.caretRangeFromPoint(x, y);
+      var text = caret && caret.startContainer;
+      if (!text || text.nodeType !== 3 || !el.contains(text)) return null;
+      var range = document.createRange();
+      var at = Math.min(caret.startOffset, text.length - 1);
+      if (at < 0) return null;
+      range.setStart(text, at);
+      range.setEnd(text, at + 1);
+      var rect = range.getBoundingClientRect();
+      if (!rect.height || x < rect.left - rect.height || x > rect.right + rect.height || y < rect.top || y > rect.bottom) return null;
+      return { el: el, range: range, ox: (x - rect.left) / (rect.width || 1), oy: (y - rect.top) / rect.height };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* Scrolls the anchor's point back under (x, y); twice, for nested scrollers. */
+  function keepAnchor(anchor, x, y) {
+    for (var pass = 0; pass < 2; pass++) {
+      if (!anchor.el.isConnected) return;
+      var rect = anchor.range ? anchor.range.getBoundingClientRect() : anchor.el.getBoundingClientRect();
+      var dx = rect.left + (anchor.range ? anchor.ox : anchor.fx) * rect.width - x;
+      var dy = rect.top + (anchor.range ? anchor.oy : anchor.fy) * rect.height - y;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      scrollAlong(anchor.el, dx, dy);
+    }
+  }
+
+  function endPan() {
+    var moved = pan && pan.moved;
+    pan = null;
+    if (moved) paintZoom();
+    return moved;
+  }
+
+  function swallowClick(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   function showZoom() {
     if (!zoomPill) {
       zoomPill = el("button", "co-zoom");
       zoomPill.type = "button";
-      zoomPill.title = "Pinch to zoom the page. Click to go back to 100%.";
+      zoomPill.title = "Pinch to zoom the page; scroll or Space-drag to move around it. Click to go back to 100%.";
       zoomPill.addEventListener("click", function (event) {
         event.stopPropagation();
         setZoom(1);
@@ -3412,12 +3568,83 @@ export const OVERLAY_SCRIPT = `(function () {
 
   if (!PUBLISHED && zoomSupported()) {
     window.addEventListener("wheel", function (event) {
-      if (!event.ctrlKey || event.defaultPrevented) return;
+      if (event.defaultPrevented) return;
+      // A pinch sends small pixel deltas; a mouse wheel, lines.
+      var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
+      if (event.ctrlKey) {
+        event.preventDefault();
+        setZoom(zoomLevel * Math.exp(-event.deltaY * unit * 0.01), event.clientX, event.clientY);
+        return;
+      }
+      if (zoomLevel <= 1 || fromOverlay(event)) return;
       event.preventDefault();
-      // A pinch sends small pixel deltas; a ctrl-scrolled mouse wheel, lines.
-      var dy = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-      setZoom(zoomLevel * Math.exp(-dy * 0.01), event.clientX, event.clientY);
+      var dx = event.deltaX * unit;
+      var dy = event.deltaY * unit;
+      // Shift turns a plain mouse wheel sideways where the system does not.
+      if (event.shiftKey && !dx) {
+        dx = dy;
+        dy = 0;
+      }
+      scrollAlong(event.target, dx, dy);
     }, { passive: false });
+
+    // Before Edit mode's own keys, which stop Space where they take it.
+    window.addEventListener("keydown", function (event) {
+      if (event.key !== " " || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (zoomLevel <= 1 || typingInto()) return;
+      event.preventDefault();
+      if (!panHeld) {
+        panHeld = true;
+        paintZoom();
+      }
+    }, true);
+    window.addEventListener("keyup", function (event) {
+      if (event.key !== " " || !panHeld) return;
+      panHeld = false;
+      paintZoom();
+    }, true);
+    window.addEventListener("blur", function () {
+      panHeld = false;
+      endPan();
+      paintZoom();
+    });
+
+    window.addEventListener("pointerdown", function (event) {
+      if (!panHeld || zoomLevel <= 1 || event.button !== 0 || fromOverlay(event)) return;
+      pan = { id: event.pointerId, x: event.clientX, y: event.clientY, target: event.target, moved: false };
+    }, true);
+    window.addEventListener("pointermove", function (event) {
+      if (!pan || event.pointerId !== pan.id) return;
+      var dx = event.clientX - pan.x;
+      var dy = event.clientY - pan.y;
+      if (!pan.moved) {
+        if (Math.abs(dx) + Math.abs(dy) < 4) return;
+        pan.moved = true;
+        try {
+          window.getSelection().removeAllRanges();
+        } catch (e) {}
+        paintZoom();
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      scrollAlong(pan.target, -dx, -dy);
+      pan.x = event.clientX;
+      pan.y = event.clientY;
+    }, true);
+    window.addEventListener("pointerup", function (event) {
+      if (!pan || event.pointerId !== pan.id) return;
+      if (!endPan()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // The click this press would make lands nowhere.
+      window.addEventListener("click", swallowClick, true);
+      setTimeout(function () {
+        window.removeEventListener("click", swallowClick, true);
+      }, 0);
+    }, true);
+    window.addEventListener("pointercancel", function (event) {
+      if (pan && event.pointerId === pan.id) endPan();
+    }, true);
     // Once the rest of the overlay is up, the level this page had.
     setTimeout(function () {
       try {

@@ -2333,6 +2333,7 @@ export const EDIT_PANEL = String.raw`
         ["Copy the changes described", k.cmd + "Enter"],
         ["Use the page", "Hold Space"],
         ["Zoom the page / back to 100%", "Pinch, or Ctrl-scroll / click the %"],
+        ["Move around a zoomed page", "Scroll, or drag with Space held"],
         ["Hide the panels", k.cmd + "\\"],
       ];
       var table = el("dl", "ep-keys");
