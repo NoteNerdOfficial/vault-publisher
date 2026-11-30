@@ -3567,17 +3567,28 @@ export const OVERLAY_SCRIPT = `(function () {
   }
 
   if (!PUBLISHED && zoomSupported()) {
+    // A pinch sends small pixel deltas; a mouse wheel, lines.
+    function wheelUnit(event) {
+      return event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
+    }
     window.addEventListener("wheel", function (event) {
-      if (event.defaultPrevented) return;
-      // A pinch sends small pixel deltas; a mouse wheel, lines.
-      var unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1;
-      if (event.ctrlKey) {
-        event.preventDefault();
-        setZoom(zoomLevel * Math.exp(-event.deltaY * unit * 0.01), event.clientX, event.clientY);
-        return;
-      }
-      if (zoomLevel <= 1 || fromOverlay(event)) return;
+      if (!event.ctrlKey || event.defaultPrevented) return;
       event.preventDefault();
+      setZoom(zoomLevel * Math.exp(-event.deltaY * wheelUnit(event) * 0.01), event.clientX, event.clientY);
+    }, { passive: false });
+
+    /*
+     * Zoomed in, a plain scroll is the overlay's, taken at the window on
+     * the way down so the page never sees it. A deck that turns slides on
+     * the wheel (and cancels it) would otherwise get there first, and the
+     * zoomed page would not move. stopPropagation and not the immediate
+     * kind, so Edit mode's own capture listeners on the window still run.
+     */
+    window.addEventListener("wheel", function (event) {
+      if (event.ctrlKey || zoomLevel <= 1 || fromOverlay(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var unit = wheelUnit(event);
       var dx = event.deltaX * unit;
       var dy = event.deltaY * unit;
       // Shift turns a plain mouse wheel sideways where the system does not.
@@ -3586,20 +3597,32 @@ export const OVERLAY_SCRIPT = `(function () {
         dy = 0;
       }
       scrollAlong(event.target, dx, dy);
-    }, { passive: false });
+    }, { capture: true, passive: false });
 
-    // Before Edit mode's own keys, which stop Space where they take it.
+    /*
+     * Before Edit mode's own keys, which stop Space where they take it.
+     * Zoomed in, Space is the pan key and goes no further than the window:
+     * a deck that turns the slide on Space would otherwise turn it on every
+     * press and every key repeat of a pan. In View mode nothing else stops
+     * it. stopPropagation, so Edit mode's listeners on the window still see
+     * it and Space still means "use the page" there.
+     */
     window.addEventListener("keydown", function (event) {
       if (event.key !== " " || event.metaKey || event.ctrlKey || event.altKey) return;
       if (zoomLevel <= 1 || typingInto()) return;
       event.preventDefault();
+      event.stopPropagation();
       if (!panHeld) {
         panHeld = true;
         paintZoom();
       }
     }, true);
+    window.addEventListener("keypress", function (event) {
+      if (event.key === " " && panHeld) event.stopPropagation();
+    }, true);
     window.addEventListener("keyup", function (event) {
       if (event.key !== " " || !panHeld) return;
+      event.stopPropagation();
       panHeld = false;
       paintZoom();
     }, true);
