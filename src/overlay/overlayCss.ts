@@ -36,6 +36,14 @@
 export const OVERLAY_CSS = `
 :host { all: initial; }
 
+/* The page's zoom while it is not 100%: a click goes back. */
+.osp-overlay .co-zoom {
+  all: unset; position: fixed; left: 12px; bottom: 12px; z-index: 5; box-sizing: border-box; height: 26px; padding: 0 10px;
+  border-radius: 13px; background: var(--co-bg); color: var(--co-fg); box-shadow: var(--co-shadow); font: 600 12px/26px system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.osp-overlay .co-zoom[hidden] { display: none; }
+.osp-overlay .co-zoom:focus-visible { outline: 2px solid var(--co-pin); outline-offset: 2px; }
 .osp-overlay {
   /* Correction ink. White on it is 4.57:1, so the numerals inside a pin
      clear AA on the one surface that is never the reviewer's to restyle. */

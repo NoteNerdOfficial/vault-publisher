@@ -3326,6 +3326,107 @@ export const OVERLAY_SCRIPT = `(function () {
 
   document.body.appendChild(host);
 
+  /* --- zoom --------------------------------------------------------- */
+
+  /*
+   * Pinch to zoom on a preview, the same in Chrome and in the Terminus
+   * browser.
+   *
+   * A trackpad pinch reaches a page as a wheel event with ctrlKey set.
+   * Chrome would zoom the whole view natively, overlay and all, and
+   * Obsidian's Electron pane does not zoom at all. Here the pinch zooms the
+   * page's own content with CSS zoom, so its layout reflows the way the
+   * browser's own page zoom does, while the notch, the panel and the
+   * comment pins stay at their size and stay on what they point at (they
+   * are placed from the page's own rects, which zoom moves with it). The
+   * point under the fingers stays put.
+   *
+   * The zoom is a constructed stylesheet adopted by the document: it
+   * touches no element of the page and is not one of document.styleSheets,
+   * so Edit mode never takes it for one of the page's own rules or a
+   * script's change. A pill shows the level while it is not 100%; a click
+   * on it goes back. The level is kept per page for the tab's session, so a
+   * reload after an edit keeps it.
+   *
+   * Previews only: a published site leaves pinching to the browser.
+   */
+  var ZOOM_MIN = 0.25;
+  var ZOOM_MAX = 4;
+  var zoomLevel = 1;
+  var zoomSheet = null;
+  var zoomPill = null;
+  var ZOOM_KEY = "osp-zoom:" + location.pathname;
+
+  function zoomSupported() {
+    try {
+      return typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in document && !!new CSSStyleSheet().replaceSync;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function setZoom(level, atX, atY) {
+    level = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, level));
+    if (Math.abs(level - 1) < 0.02) level = 1;
+    var was = zoomLevel;
+    if (level === was) return;
+    if (!zoomSheet) {
+      zoomSheet = new CSSStyleSheet();
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([zoomSheet]);
+    }
+    var root = document.scrollingElement || document.documentElement;
+    var x = atX === undefined ? window.innerWidth / 2 : atX;
+    var y = atY === undefined ? window.innerHeight / 2 : atY;
+    var docX = root.scrollLeft + x;
+    var docY = root.scrollTop + y;
+    zoomLevel = level;
+    zoomSheet.replaceSync(level === 1 ? "" : "body > :not(#osp-overlay-host) { zoom: " + level + " !important; }");
+    var r = level / was;
+    root.scrollLeft = docX * r - x;
+    root.scrollTop = docY * r - y;
+    try {
+      if (level === 1) sessionStorage.removeItem(ZOOM_KEY);
+      else sessionStorage.setItem(ZOOM_KEY, String(level));
+    } catch (e) {}
+    showZoom();
+    try {
+      if (typeof reposition === "function") reposition();
+    } catch (e) {}
+  }
+
+  function showZoom() {
+    if (!zoomPill) {
+      zoomPill = el("button", "co-zoom");
+      zoomPill.type = "button";
+      zoomPill.title = "Pinch to zoom the page. Click to go back to 100%.";
+      zoomPill.addEventListener("click", function (event) {
+        event.stopPropagation();
+        setZoom(1);
+      });
+      wrap.appendChild(zoomPill);
+    }
+    zoomPill.hidden = zoomLevel === 1;
+    zoomPill.textContent = Math.round(zoomLevel * 100) + "%";
+    zoomPill.setAttribute("aria-label", "Page zoom " + zoomPill.textContent + ", back to 100%");
+  }
+
+  if (!PUBLISHED && zoomSupported()) {
+    window.addEventListener("wheel", function (event) {
+      if (!event.ctrlKey || event.defaultPrevented) return;
+      event.preventDefault();
+      // A pinch sends small pixel deltas; a ctrl-scrolled mouse wheel, lines.
+      var dy = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      setZoom(zoomLevel * Math.exp(-dy * 0.01), event.clientX, event.clientY);
+    }, { passive: false });
+    // Once the rest of the overlay is up, the level this page had.
+    setTimeout(function () {
+      try {
+        var keptZoom = parseFloat(sessionStorage.getItem(ZOOM_KEY) || "");
+        if (keptZoom && keptZoom !== 1) setZoom(keptZoom, 0, 0);
+      } catch (e) {}
+    }, 0);
+  }
+
   /* --- theme -------------------------------------------------------- */
 
   function paintTheme() {
