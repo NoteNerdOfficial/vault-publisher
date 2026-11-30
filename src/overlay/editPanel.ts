@@ -35,6 +35,8 @@ export const EDIT_PANEL = String.raw`
   var dragRow = null;
 
   var ICON = {
+    detach: '<path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><path d="M8 2v3"/><path d="M2 8h3"/><path d="M16 19v3"/><path d="M19 16h3"/>',
+    attach: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10"/><path d="M7 12h10"/><path d="M7 16h6"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
     slide: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 7v6"/><path d="M9 10h6"/><path d="M8 21h8"/><path d="M12 17v4"/>',
     slideMinus: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M9 10h6"/><path d="M8 21h8"/><path d="M12 17v4"/>',
@@ -58,7 +60,6 @@ export const EDIT_PANEL = String.raw`
     eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
     eyeOff: '<path d="M10.73 5.08a10.74 10.74 0 0 1 11.2 6.57 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-1.44 2.49"/><path d="M14.08 14.16a3 3 0 0 1-4.24-4.24"/><path d="M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14"/><path d="m2 2 20 20"/>',
     frame: '<path d="M22 6H2"/><path d="M22 18H2"/><path d="M6 2v20"/><path d="M18 2v20"/>',
-    move: '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
     rows: '<rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="18" height="7" rx="1"/>',
     cols: '<rect x="3" y="3" width="7" height="18" rx="1"/><rect x="14" y="3" width="7" height="18" rx="1"/>',
     text: '<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>',
@@ -832,30 +833,21 @@ export const EDIT_PANEL = String.raw`
         }),
         el("span"),
       ));
-      /*
-       * Where it sits, as a switch rather than an action: in its parent's
-       * layout (auto layout when that is flex or grid) or absolute, at X/Y.
-       * It shows the state, and going back is the same click as going.
-       */
-      var inLayout = list.some(function (t) {
-        var k = parentLayout(t).kind;
-        return k === "flex" || k === "grid";
-      });
-      var flowWord = inLayout ? "Auto layout" : "In flow";
-      b.insertBefore(seg(
-        [
-          ["flow", "rows", "Sits in its parent's " + (inLayout ? "auto layout" : "flow") + " (no position)", flowWord],
-          ["absolute", "move", "Absolute: placed freely where it is now, ignoring the layout (position: absolute)", "Absolute"],
-        ],
-        allFree ? "absolute" : noneFree ? "flow" : "",
-        from("position", function (v) {
-          if (v === "absolute") detachAll();
-          else putBack();
-        }),
-        "Where it sits: in its parent's layout, or absolute",
-        true,
-      ), b.firstChild);
-      if (allFree) b.appendChild(el("p", "ep-hint", "Drag it on the page, or nudge it with the arrow keys (Shift for 10)."));
+      if (noneFree) {
+        var inLayout = list.some(function (t) {
+          var k = parentLayout(t).kind;
+          return k === "flex" || k === "grid";
+        });
+        b.appendChild(actionButton(
+          "detach",
+          inLayout ? "Detach from auto layout" : "Detach from the flow",
+          "Take it out of the layout and place it freely, where it is now (position: absolute)",
+          from("position", detachAll),
+        ));
+      } else if (allFree) {
+        b.appendChild(el("p", "ep-hint", "Drag it on the page, or nudge it with the arrow keys (Shift for 10)."));
+        b.appendChild(actionButton("attach", "Put back in the layout", "Back into its parent's layout (removes position, left and top)", from("position", putBack)));
+      }
       return b;
     });
   }

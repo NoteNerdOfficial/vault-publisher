@@ -841,8 +841,8 @@ History.
 
 Some things it does not do yet. Width and height have no ◇ for variables.
 A text style can be added but not applied to a layer already on the page,
-since that can mean changing its tag. Switching an absolute layer back to
-**Auto layout** keeps the fixed width it was given. The panel floats over the page
+since that can mean changing its tag. Putting a detached layer back in the
+flow keeps the fixed width it was given. The panel floats over the page
 rather than pushing it aside.
 
 ## Layout

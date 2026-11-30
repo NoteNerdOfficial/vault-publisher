@@ -556,14 +556,13 @@ describe("the edit mode", () => {
       expect(status()).toContain("2 layers selected");
     });
 
-    it("shows where it sits as a switch, In flow or Absolute, and Absolute writes the position", async () => {
+    it("shows a button to detach from the layout, and writes the position", async () => {
       page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
       open(document.querySelector("p")!);
-      const flow = panelButton("In flow");
-      expect(flow.hasAttribute("data-on")).toBe(true);
-      expect(flow.closest(".ep-seg")).not.toBeNull();
+      const detach = panelButton("Detach from the flow");
+      expect(detach.classList.contains("ep-action")).toBe(true);
       answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
-      click(panelButton("Absolute"));
+      click(detach);
       await settle();
       const props = (calls[0].body.props as string[][]).map((pair) => pair[0]);
       expect(props).toEqual(["position", "left", "top", "width"]);
@@ -573,8 +572,7 @@ describe("the edit mode", () => {
       page("", '<main data-osp-src="100"><p data-osp-src="110" style="position: absolute; left: 4px; top: 4px">a</p></main>');
       open(document.querySelector("p")!);
       answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
-      expect(panelButton("Absolute").hasAttribute("data-on")).toBe(true);
-      click(panelButton("In flow"));
+      click(panelButton("Put back in the layout"));
       await settle();
       expect(calls[0].body).toMatchObject({ op: "inline-style", props: [["position", ""], ["left", ""], ["top", ""]] });
     });
