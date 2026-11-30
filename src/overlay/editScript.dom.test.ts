@@ -1913,3 +1913,92 @@ describe("deleting a slide", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe("slides in Insert", () => {
+  function deck(): void {
+    document.body.innerHTML = [
+      '<main data-osp-src="50" class="deck">',
+      '<section data-osp-src="100" id="one" class="slide active"><h1 data-osp-src="130">Title</h1><p data-osp-src="160">Lede</p></section>',
+      '<section data-osp-src="200" class="slide" hidden><h2 data-osp-src="230">Shipped</h2><ul data-osp-src="260"><li data-osp-src="270">Edit mode</li></ul></section>',
+      '<section data-osp-src="300" class="slide" hidden><h2 data-osp-src="330">Next</h2><ul data-osp-src="360"><li data-osp-src="370">More</li></ul></section>',
+      "</main>",
+    ].join("");
+  }
+
+  function openInsert(): void {
+    click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+  }
+
+  function slideCards(): string[] {
+    return Array.from(shadow().querySelectorAll('.ed-as-body .ed-as-card .ed-as-name')).map((n) => n.textContent!);
+  }
+
+  it("lists a blank slide and one per layout the deck uses, on a deck only", () => {
+    deck();
+    boot();
+    enter();
+    openInsert();
+    const cats = Array.from(shadow().querySelectorAll(".ed-as-cat")).map((b) => b.getAttribute("data-cat"));
+    expect(cats[0]).toBe("slides");
+    click(shadow().querySelector('.ed-as-cat[data-cat="slides"]'));
+    expect(slideCards()).toEqual(["Blank slide", "Heading + Text", "Heading + List"]);
+    const list = shadow().querySelector('.ed-as-card[data-key="slide-Heading + List"]')!;
+    expect(list.querySelector("small")!.textContent).toBe("×2");
+  });
+
+  it("has no Slides on a page that is not a deck", () => {
+    boot();
+    enter();
+    openInsert();
+    expect(shadow().querySelector('.ed-as-cat[data-cat="slides"]')).toBeNull();
+  });
+
+  it("adds a slide laid out like another, words and all, after the one on screen, and turns to it", async () => {
+    deck();
+    boot();
+    enter();
+    openInsert();
+    click(shadow().querySelector('.ed-as-cat[data-cat="slides"]'));
+    // The copy goes in at 175: <section class="slide"> is 23 characters, then
+    // the template's contents, which started at 223, in the same order.
+    answers.push({
+      status: 200,
+      body: {
+        id: "e1",
+        hash: "h1",
+        edits: [{ start: 175, end: 175, length: 100 }],
+        created: 175,
+        relocated: [[230, 198], [260, 228], [270, 238]],
+        slide: { cls: "slide", heading: "h2", headingCls: "", headingAt: 198 },
+      },
+    });
+    click(shadow().querySelector('.ed-as-card[data-key="slide-Heading + List"]'));
+    await settle();
+
+    expect(calls[0].body).toMatchObject({ op: "slide", at: 100, like: 200 });
+    const sections = Array.from(document.querySelectorAll("section"));
+    expect(sections).toHaveLength(4);
+    const made = sections[1];
+    expect(made.getAttribute("data-osp-src")).toBe("175");
+    expect(made.textContent).toBe("ShippedEdit mode");
+    expect(made.querySelector("h2")!.getAttribute("data-osp-src")).toBe("198");
+    expect(made.querySelector("li")!.getAttribute("data-osp-src")).toBe("238");
+    // The template is untouched, and moved along with everything after the insert.
+    expect(sections[2].querySelector("h2")!.getAttribute("data-osp-src")).toBe("330");
+    expect(made.className).toBe("slide active");
+    expect(made.hasAttribute("hidden")).toBe(false);
+    expect(sections[0].hasAttribute("hidden")).toBe(true);
+    expect(made.id).toBe("");
+  });
+
+  it("is a click, not a drag", () => {
+    deck();
+    boot();
+    enter();
+    openInsert();
+    click(shadow().querySelector('.ed-as-cat[data-cat="slides"]'));
+    const card = shadow().querySelector('.ed-as-card[data-key="slide-Blank slide"], .ed-as-card[data-key="slide-blank"]')!;
+    expect(card.getAttribute("title")).toContain("click to add it after the slide on screen");
+    expect(card.getAttribute("title")).not.toContain("drag");
+  });
+});

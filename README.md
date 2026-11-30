@@ -653,6 +653,13 @@ uses. The deck turns to it with the heading ready to type over, and Undo
 takes it away again. **Delete slide** removes the slide on screen from the
 file and shows the next one (or the previous one, if it was the last); Undo
 brings it back and returns you to it. A deck's last slide can't be deleted.
+**Insert** also has **Slides** on a deck: **Blank slide**, then one of
+each layout the deck already uses (slides whose parts are the same kinds in
+the same order count as one, such as "Heading + List"), each previewed from a
+real slide. Click one to add a slide like it after the one on screen, with its
+words kept and its heading ready to type over. Slides are added with a click
+rather than dragged, since a slide's place is in the deck's order, not
+somewhere on the page.
 A deck's own script may only count a new or deleted slide after **Reload**.
 
 **The panel** docks to the left or the right and has three tabs:

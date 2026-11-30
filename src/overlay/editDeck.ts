@@ -133,7 +133,12 @@ export const EDIT_DECK = String.raw`
     }
   }
 
-  function addSlide() {
+  /*
+   * Adds a slide after the one on screen: an empty one with a heading, or,
+   * given another slide of the deck, one laid out like it, words and all.
+   * The second is what Insert's Slides offers.
+   */
+  function addSlide(like) {
     if (busy || editing || unavailable || stale) return;
     var deck = currentDeck(true);
     if (!deck) {
@@ -141,11 +146,21 @@ export const EDIT_DECK = String.raw`
       return refresh();
     }
     var from = deck.shown;
-    var why = whyNot(from);
+    var why = whyNot(from) || (like ? whyNot(like) : "");
     if (why) {
       message = why;
       return refresh();
     }
+    if (like && deck.members.indexOf(like) === -1) {
+      message = "That slide isn't in this deck any more.";
+      return refresh();
+    }
+    // The layout as it is now: what the file holds, before the copy is made.
+    var kids = like
+      ? Array.prototype.map.call(like.childNodes, function (k) {
+          return k.cloneNode(true);
+        })
+      : null;
     // A page of the deck that is hidden, for how this deck hides one.
     var asHidden = null;
     for (var m = 0; m < deck.members.length && !asHidden; m++) {
@@ -154,21 +169,33 @@ export const EDIT_DECK = String.raw`
     var name = label(from);
     var made = null;
     var heading = null;
+    var body = { op: "slide", at: stampOf(from) };
+    if (like) body.like = stampOf(like);
     act(
-      { op: "slide", at: stampOf(from) },
-      "new slide after " + name,
+      body,
+      (like ? "new slide like " + label(like) : "new slide") + " after " + name,
       function (data) {
         remap(data.edits);
         if (!made) {
           var info = data.slide;
           made = document.createElement(from.tagName.toLowerCase());
           if (info.cls) made.className = info.cls;
+          if (kids) {
+            kids.forEach(function (k) {
+              made.appendChild(k);
+            });
+            // The copies carry the template's stamps; each moves to where
+            // the server says its element now starts in the file.
+            restamp(made, data.relocated || [], false);
+            heading = made.querySelector("h1, h2, h3, h4, h5, h6");
+          } else {
+            heading = document.createElement(info.heading);
+            if (info.headingCls) heading.className = info.headingCls;
+            heading.textContent = "New slide";
+            heading.setAttribute(ATTR, String(info.headingAt));
+            made.appendChild(heading);
+          }
           made.setAttribute(ATTR, String(data.created));
-          heading = document.createElement(info.heading);
-          if (info.headingCls) heading.className = info.headingCls;
-          heading.textContent = "New slide";
-          heading.setAttribute(ATTR, String(info.headingAt));
-          made.appendChild(heading);
         }
         quiet(function () {
           from.parentNode.insertBefore(made, from.nextSibling);
@@ -192,10 +219,10 @@ export const EDIT_DECK = String.raw`
         deckSeenAt = 0;
       },
       function () {
-        select(heading);
+        select(heading || made);
         message = "Added a slide after " + name + ". Undo with " + UNDO_KEY +
           ". If the deck's own arrows skip it, Reload.";
-        if (retypable(heading)) startText();
+        if (heading && retypable(heading)) startText();
         else refresh();
       },
     );

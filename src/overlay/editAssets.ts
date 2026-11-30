@@ -40,6 +40,7 @@ export const EDIT_ASSETS = String.raw`
   var assetList = [];
 
   var ASSET_CATS = [
+    ["Deck", [["slides", "Slides"]]],
     ["Text", [["headings", "Headings"], ["body", "Body"], ["small", "Small text"]]],
     ["Components", [["buttons", "Buttons"], ["cards", "Cards"], ["lists", "Lists & content"], ["forms", "Forms"], ["nav", "Navigation"], ["badges", "Badges & media"]]],
     ["", [["basics", "Basics"]]],
@@ -168,7 +169,52 @@ export const EDIT_ASSETS = String.raw`
     var basics = MORE.map(function (kind) {
       return { kind: "basic", key: "basic-" + kind, insert: kind, name: INSERTS[kind].label, note: lookNote(kind), cat: "basics" };
     });
-    return out.concat(basics);
+    return deckLayouts().concat(out, basics);
+  }
+
+  /*
+   * A deck's slides, as layouts to add another of: a blank slide, then one
+   * entry per arrangement the deck already uses. Slides are alike when
+   * their layers are the same kinds in the same order, so six slides that
+   * are titles, headings and heading-and-list read as those three. The
+   * slide on screen stands for its own arrangement, then the first of the
+   * rest. Hidden slides are what this is for, so nothing here is skipped
+   * for being hidden, as the rest of the list is.
+   */
+  var SLIDE_PART = { H1: "Heading", H2: "Heading", H3: "Heading", H4: "Heading", H5: "Heading", H6: "Heading", P: "Text", UL: "List", OL: "List", DL: "List", IMG: "Image", FIGURE: "Image", PICTURE: "Image", TABLE: "Table", BLOCKQUOTE: "Quote", PRE: "Code" };
+
+  function slideParts(n) {
+    var parts = [];
+    for (var i = 0; i < n.children.length; i++) {
+      var k = n.children[i];
+      if (RAW[k.tagName] || ours(k)) continue;
+      var word = SLIDE_PART[k.tagName] || "Block";
+      if (parts[parts.length - 1] !== word) parts.push(word);
+    }
+    return parts;
+  }
+
+  function deckLayouts() {
+    var deck = typeof currentDeck === "function" ? currentDeck(true) : null;
+    if (!deck || stampOf(deck.shown) === null) return [];
+    var out = [{ kind: "slide", key: "slide-blank", blank: true, name: "Blank slide", note: "a heading to type", cat: "slides", count: 0 }];
+    var bySig = {};
+    var order = [deck.shown].concat(deck.members.filter(function (m) {
+      return m !== deck.shown;
+    }));
+    order.forEach(function (m) {
+      if (stampOf(m) === null || whyNot(m)) return;
+      var parts = slideParts(m);
+      var sig = parts.join(" + ") || "Empty";
+      if (bySig[sig]) {
+        bySig[sig].count++;
+        return;
+      }
+      var first = m.querySelector("h1, h2, h3, h4, h5, h6, p, li");
+      bySig[sig] = { kind: "slide", key: "slide-" + sig, el: m, name: sig, text: first ? clip(first.textContent, 22) : "", count: 1, cat: "slides", deck: deck };
+      out.push(bySig[sig]);
+    });
+    return out;
   }
 
   /*
@@ -209,6 +255,7 @@ export const EDIT_ASSETS = String.raw`
   }
 
   function assetWhat(it) {
+    if (it.kind === "slide") return it.blank ? "a blank slide" : "a slide like “" + (it.text || it.name) + "”";
     if (it.kind === "style") return "text like “" + it.text + "”";
     if (it.kind === "comp") return "a " + it.name.toLowerCase() + (it.text ? " like “" + it.text + "”" : "");
     return "a" + (/^[aeiou]/.test(INSERTS[it.insert].what) ? "n " : " ") + INSERTS[it.insert].what;
@@ -286,8 +333,8 @@ export const EDIT_ASSETS = String.raw`
     var box = el("div", "ed-as-pv");
     box.setAttribute("inert", "");
     box.setAttribute("aria-hidden", "true");
-    if (it.kind === "basic") {
-      box.innerHTML = icon(INSERTS[it.insert].icon, 22);
+    if (it.kind === "basic" || (it.kind === "slide" && it.blank)) {
+      box.innerHTML = icon(it.kind === "slide" ? "slide" : INSERTS[it.insert].icon, 22);
       return box;
     }
     if (previewsAt !== log.length || !previews) {
@@ -302,6 +349,23 @@ export const EDIT_ASSETS = String.raw`
       made.style.setProperty("flex", "none");
       made.style.setProperty("max-width", "none");
       var r = it.el.getBoundingClientRect();
+      if (it.kind === "slide") {
+        // A hidden slide has its words and look but no box of its own: it
+        // borrows the box and display of the slide on screen, which it
+        // would have once shown.
+        var up = it.deck.shown;
+        r = up.getBoundingClientRect();
+        made.style.setProperty("display", window.getComputedStyle(up).display);
+        made.style.setProperty("width", r.width + "px");
+        made.style.setProperty("height", r.height + "px");
+        made.style.setProperty("visibility", "visible");
+        made.style.setProperty("opacity", "1");
+        var bg = window.getComputedStyle(up.parentElement || document.body).backgroundColor;
+        var pageBg = window.getComputedStyle(document.body).backgroundColor;
+        if (made.style.getPropertyValue("background-color") === "rgba(0, 0, 0, 0)") {
+          made.style.setProperty("background-color", bg !== "rgba(0, 0, 0, 0)" ? bg : pageBg);
+        }
+      }
       if (it.kind === "style") {
         var range = document.createRange ? document.createRange() : null;
         if (range && range.getBoundingClientRect) {
@@ -425,7 +489,7 @@ export const EDIT_ASSETS = String.raw`
     find.appendChild(search);
     nav.appendChild(find);
     var navButtons = [];
-    var CAT_ICON = { here: "here", headings: "heading", body: "text", small: "text", buttons: "button", cards: "card", lists: "list", forms: "input", nav: "link", badges: "badge", basics: "plus" };
+    var CAT_ICON = { slides: "slide", here: "here", headings: "heading", body: "text", small: "text", buttons: "button", cards: "card", lists: "list", forms: "input", nav: "link", badges: "badge", basics: "plus" };
     function navItem(id, words, n, cls) {
       var b = node("button", "ed-as-cat" + (cls ? " " + cls : ""), icon(CAT_ICON[id] || "rect", 14));
       b.type = "button";
@@ -520,7 +584,11 @@ export const EDIT_ASSETS = String.raw`
         return it.cat === assetCat;
       });
       title.textContent = ASSET_NAMES[assetCat];
-      note.textContent = assetCat === "basics" ? "plain, in this page's classes where it has them" : "from this page";
+      note.textContent = assetCat === "basics"
+        ? "plain, in this page's classes where it has them"
+        : assetCat === "slides"
+        ? "click one to add it after the slide on screen"
+        : "from this page";
       body.appendChild(tiles(list, assetCat === "headings" || assetCat === "body" || assetCat === "small"));
     }
     fill();
@@ -552,13 +620,19 @@ export const EDIT_ASSETS = String.raw`
         t.appendChild(previewOf(it, 128, 66));
         var cap = el("span", "ed-as-cap");
         cap.appendChild(el("span", "ed-as-name", it.kind === "style" ? "like “" + it.text + "”" : it.name));
-        cap.appendChild(el("small", null, it.kind === "style" ? it.key : it.kind === "basic" ? it.note : "×" + it.count));
+        cap.appendChild(el("small", null, it.kind === "style" ? it.key : it.kind === "basic" || (it.kind === "slide" && it.blank) ? it.note : "×" + it.count));
         t.appendChild(cap);
       }
-      t.title = (it.kind === "basic" ? it.name : it.key) + ": click to add it by the selection, or drag it onto the page";
-      t.addEventListener("pointerdown", function (event) {
-        startAssetDrag(event, it, t);
-      });
+      if (it.kind === "slide") {
+        // A slide goes in the deck's order, after the one on screen: there
+        // is nowhere on the page to drop one, so it is a click, not a drag.
+        t.title = (it.blank ? "A blank slide" : "A slide like this one, words and all") + ": click to add it after the slide on screen";
+      } else {
+        t.title = (it.kind === "basic" ? it.name : it.key) + ": click to add it by the selection, or drag it onto the page";
+        t.addEventListener("pointerdown", function (event) {
+          startAssetDrag(event, it, t);
+        });
+      }
       t.addEventListener("click", function (event) {
         event.stopPropagation();
         if (t.hasAttribute("data-dragged")) {
@@ -611,6 +685,7 @@ export const EDIT_ASSETS = String.raw`
     if (busy || unavailable || stale) return;
     if (editing) commitText();
     if (it.kind === "basic") return insert(it.insert, null, at || null);
+    if (it.kind === "slide") return addSlide(it.blank ? null : it.el);
     if (!it.el.isConnected) {
       message = "That one is no longer on the page.";
       assetSig = "";

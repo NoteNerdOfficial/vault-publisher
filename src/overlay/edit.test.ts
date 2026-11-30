@@ -347,6 +347,41 @@ describe("a new slide", () => {
   it("is a request the route accepts", () => {
     expect(editRequest({ op: "slide", at: 4 })).toEqual({ op: "slide", at: 4 });
     expect(typeof editRequest({ op: "slide" })).toBe("string");
+    expect(editRequest({ op: "slide", at: 4, like: 9 })).toEqual({ op: "slide", at: 4, like: 9 });
+    expect(typeof editRequest({ op: "slide", at: 4, like: "9" })).toBe("string");
+  });
+
+  it("copies another slide's layout and words, in a new slide's own start tag", () => {
+    const at = offsetOf(DECK, "<section id");
+    const like = offsetOf(DECK, "<section class=\"slide\" hidden");
+    const plan = planOp(DECK, { op: "slide", at, like });
+    if (!plan.ok) throw new Error(plan.error);
+    const next = applyEdits(DECK, plan.edits);
+    expect(next).toContain(
+      "    </section>\n    <section class=\"slide\">\n      <h2>Two</h2>\n    </section>\n    <section class=\"slide\" hidden>",
+    );
+    expect(next.slice(plan.created!).startsWith("<section class=\"slide\">")).toBe(true);
+    // Every copied element is told where it now starts.
+    const h2 = offsetOf(DECK, "<h2>Two");
+    const moved = plan.relocated!.find(([from]) => from === h2);
+    expect(moved).toBeDefined();
+    expect(next.slice(moved![1]).startsWith("<h2>Two</h2>")).toBe(true);
+    expect(next.slice(plan.slide!.headingAt).startsWith("<h2>Two</h2>")).toBe(true);
+  });
+
+  it("copies the slide on screen without its id, style or active class", () => {
+    const at = offsetOf(DECK, "<section id");
+    const plan = planOp(DECK, { op: "slide", at, like: at });
+    if (!plan.ok) throw new Error(plan.error);
+    const next = applyEdits(DECK, plan.edits);
+    const made = next.slice(plan.created!, next.indexOf("</section>", plan.created!));
+    expect(made.startsWith("<section class=\"slide\">\n      <h1 class=\"title\">Hello</h1>")).toBe(true);
+    expect(made).not.toMatch(/id=|style=|active/);
+  });
+
+  it("only copies a slide of the same deck", () => {
+    const plan = planOp(DECK, { op: "slide", at: offsetOf(DECK, "<section id"), like: offsetOf(DECK, "<footer") });
+    expect(plan.ok).toBe(false);
   });
 });
 

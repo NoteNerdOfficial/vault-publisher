@@ -1376,6 +1376,11 @@ export function editRequest(body: Record<string, unknown>): EditRequest | string
     if (typeof body.text !== "string" || body.text.length > MAX_EDIT_TEXT) return "Expected the new text.";
     return { op, at: body.at, text: body.text };
   }
+  if (op === "slide") {
+    if (body.like === undefined) return { op, at: body.at };
+    if (!isOffset(body.like)) return "Expected the slide to copy.";
+    return { op, at: body.at, like: body.like };
+  }
   return { op, at: body.at };
 }
 

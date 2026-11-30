@@ -60,7 +60,8 @@ export interface EditShift {
 
 /** One thing the notch asks for, naming elements by their stamps. */
 export type EditRequest =
-  | { op: "delete" | "hide" | "duplicate" | "slide"; at: number }
+  | { op: "delete" | "hide" | "duplicate"; at: number }
+  | { op: "slide"; at: number; like?: number }
   | { op: "move"; at: number; target: number; place: "before" | "after" | "inside" }
   | { op: "text"; at: number; text: string }
   | { op: "texts"; at: number; texts: string[] }
@@ -653,7 +654,7 @@ function firstHeading(node: Element): Element | null {
  * a copied id would give two slides the same name. The heading is the
  * slide's first heading's level and classes, or an `h2`.
  */
-function newSlide(source: string, element: Element): OpResult {
+function newSlide(source: string, element: Element, doc: Document, like?: Element): OpResult {
   if (RAW_TEXT.has(element.tagName) || !element.sourceCodeLocation?.endTag) {
     return { ok: false, error: "That isn't a slide a new one can be modelled on." };
   }
@@ -667,13 +668,15 @@ function newSlide(source: string, element: Element): OpResult {
   );
   const cls = shared.filter((c) => !SLIDE_STATE.has(c.toLowerCase())).join(" ");
 
+  const [start, end] = rangeOf(element, source);
+  const line = ownLine(source, start, end);
+  const open = `<${element.tagName}${classAttribute(cls)}>`;
+  if (like) return slideLike(source, element, doc, like, open, cls);
+
   const head = firstHeading(element);
   const heading = head?.tagName ?? "h2";
   const headingCls = head ? classesOf(head).join(" ") : "";
 
-  const [start, end] = rangeOf(element, source);
-  const line = ownLine(source, start, end);
-  const open = `<${element.tagName}${classAttribute(cls)}>`;
   const headingMarkup = `<${heading}${classAttribute(headingCls)}>New slide</${heading}>`;
   const close = `</${element.tagName}>`;
 
@@ -700,6 +703,42 @@ function newSlide(source: string, element: Element): OpResult {
     edits: [put.edit],
     created,
     slide: { cls, heading, headingCls, headingAt: created + headingOffset },
+  };
+}
+
+/**
+ * A slide after the given one, laid out like another slide of the same deck:
+ * that slide's contents as they are in the file, words included, inside the
+ * start tag a new slide gets (the deck's shared classes, nothing of one
+ * slide's own). The contents are copied character for character, so their
+ * indentation is the deck's already; `relocated` says where each copied
+ * element now starts, for the page to re-stamp its copy rather than reload.
+ */
+function slideLike(source: string, element: Element, doc: Document, like: Element, open: string, cls: string): OpResult {
+  const loc = like.sourceCodeLocation;
+  if (like.tagName !== element.tagName || like.parentNode !== element.parentNode || !loc?.startTag || !loc.endTag) {
+    return { ok: false, error: "That isn't a slide of this deck." };
+  }
+  const innerStart = loc.startTag.endOffset;
+  const innerEnd = loc.endTag.startOffset;
+  const markup = open + source.slice(innerStart, innerEnd) + `</${element.tagName}>`;
+  const put = placeBeside(source, element, "after", markup, "");
+  if (!put) return { ok: false, error: "A new slide can't go there." };
+  const created = put.edit.start + put.prefix;
+  const inner = created + open.length;
+  const head = firstHeading(like);
+  const headAt = head?.sourceCodeLocation?.startOffset;
+  return {
+    ok: true,
+    edits: [put.edit],
+    created,
+    relocated: relocate(doc, source, innerStart, innerEnd, inner),
+    slide: {
+      cls,
+      heading: head?.tagName ?? "",
+      headingCls: head ? classesOf(head).join(" ") : "",
+      headingAt: headAt === undefined ? -1 : inner + (headAt - innerStart),
+    },
   };
 }
 
@@ -808,8 +847,12 @@ export function planOp(source: string, request: EditRequest): OpResult {
       };
     }
 
-    case "slide":
-      return newSlide(source, element);
+    case "slide": {
+      if (request.like === undefined) return newSlide(source, element, doc);
+      const like = elementAt(doc, request.like);
+      if (!like) return { ok: false, error: GONE };
+      return newSlide(source, element, doc, like);
+    }
 
     case "move": {
       const target = elementAt(doc, request.target);
