@@ -376,7 +376,9 @@ export const OVERLAY_SCRIPT = `(function () {
     var out = [];
     var view = doc.defaultView || window;
     if (!view.getComputedStyle) return out;
-    var all = doc.body ? doc.body.getElementsByTagName("*") : [];
+    // A static list, not a live collection: reading a live one by index
+    // costs a walk of the page per read in some DOMs (jsdom's, at least).
+    var all = doc.body ? doc.body.querySelectorAll("*") : [];
     var asked = 0;
     for (var i = 0; i < all.length && asked < SCROLLER_SCAN_LIMIT; i++) {
       var el = all[i];

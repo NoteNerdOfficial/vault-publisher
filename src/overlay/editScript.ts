@@ -3454,8 +3454,23 @@ export const EDIT_CSS = `
 .osp-overlay .ed-as-search { box-sizing: border-box; width: 100%; height: 28px; padding: 0 8px 0 28px; border: 1px solid var(--co-line); border-radius: 7px; background: var(--co-bg); color: var(--co-fg); font: inherit; outline: none; transition: border-color 0.12s, box-shadow 0.12s; }
 .osp-overlay .ed-as-search::placeholder { color: var(--co-fg-3); }
 .osp-overlay .ed-as-search:focus { border-color: var(--co-pin); box-shadow: 0 0 0 3px rgba(212, 66, 30, 0.15); }
-.osp-overlay .ed-as-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 6px 10px; scrollbar-width: thin; }
-.osp-overlay .ed-as-group { margin: 10px 6px 4px; color: var(--co-fg-3); font-size: 11px; font-weight: 600; }
+.osp-overlay .ed-as-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 10px; scrollbar-width: thin; scroll-padding-top: 30px; }
+/* Insert's and the Variables tab's group headings: stuck to the top over their own rows, and folding them */
+.osp-overlay .ed-as-group, .osp-overlay .ep-vars-head {
+  all: unset; box-sizing: border-box; position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px;
+  width: 100%; height: 30px; padding: 0 10px 0 12px; background: var(--co-bg); box-shadow: 0 1px 0 var(--co-line);
+  color: var(--co-fg-2); font-size: 11px; font-weight: 600; cursor: pointer; user-select: none;
+}
+.osp-overlay .ed-as-group { width: calc(100% + 12px); margin: 0 -6px 2px; }
+.osp-overlay .ed-as-group:hover, .osp-overlay .ep-vars-head:hover { color: var(--co-fg); }
+.osp-overlay .ed-as-group:disabled, .osp-overlay .ep-vars-head:disabled { cursor: default; color: var(--co-fg-2); }
+.osp-overlay .ed-as-group:focus-visible, .osp-overlay .ep-vars-head:focus-visible { outline: 2px solid var(--co-pin); outline-offset: -2px; }
+.osp-overlay .ed-as-group-name, .osp-overlay .ep-vars-head-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.osp-overlay .ed-as-group small, .osp-overlay .ep-vars-head small { flex: none; color: var(--co-fg-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.osp-overlay .ed-as-group svg, .osp-overlay .ep-vars-head svg { flex: none; color: var(--co-fg-3); transition: transform 0.15s var(--co-ease); }
+.osp-overlay .ed-as-group[data-closed] svg, .osp-overlay .ep-vars-head[data-closed] svg { transform: rotate(-90deg); }
+.osp-overlay .ed-as-group:disabled svg, .osp-overlay .ep-vars-head:disabled svg { opacity: 0.35; }
+.osp-overlay .ed-as-cat + .ed-as-cat { margin-top: 4px; }
 .osp-overlay .ed-as-empty { padding: 12px 6px; color: var(--co-fg-3); }
 .osp-overlay .ed-as-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 6px; border-radius: 6px; cursor: default; user-select: none; }
 .osp-overlay .ed-as-item:hover { background: var(--co-bg-2); }
@@ -3467,6 +3482,8 @@ export const EDIT_CSS = `
 .osp-overlay .ed-as-aa { place-self: center; font-size: 14px; line-height: 1; }
 .osp-overlay .ed-as-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .osp-overlay .ed-as-item small { flex: none; color: var(--co-fg-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* A library layout's data-density, a tag beside its count. */
+.osp-overlay .ed-as-item small.ed-as-density { padding: 1px 5px; border: 1px solid var(--co-line); border-radius: 4px; font-size: 10px; line-height: 13px; }
 .osp-overlay .ed-as-stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .osp-overlay .ed-as-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--co-line); }
 .osp-overlay .ed-as-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3484,6 +3501,20 @@ export const EDIT_CSS = `
 .osp-overlay .ed-as-canvas.ed-as-grab:active { cursor: grabbing; }
 .osp-overlay .ed-as-pv.ed-as-big { background: none; box-shadow: 0 6px 20px -8px rgba(16, 18, 22, 0.35); }
 .osp-overlay .ed-as-pv.ed-as-basic { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 24px; border-radius: 10px; background: var(--co-bg); color: var(--co-fg-2); }
+/* The stage's facts: where it is from, the slides it is on, its size, its other looks, its words. */
+.osp-overlay .ed-as-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; max-height: 50px; overflow: hidden; padding: 6px 14px; border-top: 1px solid var(--co-line); font-size: 11px; color: var(--co-fg-2); }
+.osp-overlay .ed-as-fact { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.osp-overlay .ed-as-fact > small { color: var(--co-fg-3); font-size: 11px; }
+.osp-overlay .ed-as-fact > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.osp-overlay .ed-as-chips { display: inline-flex; align-items: center; gap: 3px; }
+.osp-overlay .ed-as-chip { all: unset; box-sizing: border-box; height: 18px; min-width: 18px; padding: 0 5px; border-radius: 4px; background: var(--co-bg-2); color: var(--co-fg-2); text-align: center; line-height: 18px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.osp-overlay .ed-as-chip:hover { color: var(--co-fg); box-shadow: inset 0 0 0 1px var(--co-line); }
+.osp-overlay .ed-as-chip[data-on] { color: var(--co-fg); font-weight: 600; box-shadow: inset 0 0 0 1px var(--co-fg-3); }
+.osp-overlay .ed-as-chip:focus-visible { outline: 2px solid var(--co-pin); }
+.osp-overlay .ed-as-more { color: var(--co-fg-3); }
+.osp-overlay .ed-as-tone { all: unset; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--co-bg-2); color: var(--co-fg-2); cursor: pointer; white-space: nowrap; }
+.osp-overlay .ed-as-tone:hover { color: var(--co-fg); }
+.osp-overlay .ed-as-tone:focus-visible { outline: 2px solid var(--co-pin); }
 .osp-overlay .ed-as-foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-top: 1px solid var(--co-line); }
 .osp-overlay .ed-as-note { flex: 1; min-width: 0; color: var(--co-fg-3); }
 .osp-overlay .ed-as-do { all: unset; box-sizing: border-box; flex: none; max-width: 60%; height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--co-line); background: var(--co-bg); color: var(--co-fg); font-weight: 500; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 26px; }
@@ -3680,12 +3711,15 @@ export const EDIT_CSS = `
 .osp-overlay .ed-var-name { padding: 4px; }
 .osp-overlay .ed-var-pop .ed-search { box-sizing: border-box; width: 100%; margin: 2px 0 4px; }
 .osp-overlay .ep-vars { display: flex; flex-direction: column; }
-.osp-overlay .ep-vars-top { display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--co-line); }
+/* The search and New stay at the top of the tab; each kind's heading sticks just under them. */
+.osp-overlay .ep-vars-top { position: sticky; top: 0; z-index: 2; box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 47px; padding: 0 12px; background: var(--co-bg); border-bottom: 1px solid var(--co-line); }
+.osp-overlay .ep-body:has(> .ep-vars) { scroll-padding-top: 78px; }
 .osp-overlay .ep-vars-top .ep-vars-search { flex: 1; min-width: 0; }
 .osp-overlay .ep-vars-top .ep-action, .osp-overlay .ep-vars-new .ep-action { flex: none; width: auto; padding: 0 10px; }
 .osp-overlay .ep-vars-new { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--co-line); }
 .osp-overlay .ep-vars-new .ep-text { min-width: 0; }
-.osp-overlay .ep-vars-head { display: flex; justify-content: space-between; margin: 12px 12px 4px; color: var(--co-fg-3); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.osp-overlay .ep-vars-head { top: 47px; }
+.osp-overlay .ep-vars-group { padding-bottom: 4px; }
 .osp-overlay .ep-var-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 96px) 48px; align-items: center; gap: 8px; padding: 4px 12px; cursor: grab; user-select: none; }
 .osp-overlay .ep-var-row:hover { background: var(--co-bg-2); }
 .osp-overlay .ep-var-row[data-dragging] { opacity: 0.5; }

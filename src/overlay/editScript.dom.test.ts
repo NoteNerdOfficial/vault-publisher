@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { overlayBundle } from "./overlayScript";
 import { EDIT_CSS, EDIT_SCRIPT } from "./editScript";
+import { largeDeck, tinyDeck } from "../../scripts/make-deck-fixture.mjs";
 
 /**
  * The edit notch in the browser, against the real overlay. jsdom has no
@@ -662,6 +663,33 @@ describe("the edit mode", () => {
       expect(Array.from(shadow().querySelectorAll(".ep-var-row")).map((r) => r.getAttribute("data-var"))).toEqual(["--font-heading"]);
     });
 
+    it("folds a kind of variable away from its heading, and shows every match while searching", () => {
+      page(VARS_CSS, '<div class="card" data-osp-src="100">a</div>');
+      boot();
+      enter();
+      varsTab();
+      const head = () => shadow().querySelector<HTMLButtonElement>('.ep-vars-head[data-fold="vars:colour"]')!;
+      const names = () => Array.from(shadow().querySelectorAll(".ep-var-row")).map((r) => r.getAttribute("data-var"));
+      click(head());
+      expect(head().getAttribute("aria-expanded")).toBe("false");
+      expect(names()).toEqual(["--space-6", "--font-heading"]);
+      expect(JSON.parse(localStorage.getItem("osp-edit-folded")!)["vars:colour"]).toBe(true);
+      // A search is never hidden by a fold, and the heading does not fold while it is typed.
+      const search = shadow().querySelector(".ep-vars-search") as HTMLInputElement;
+      search.value = "brand";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(names()).toEqual(["--brand"]);
+      expect(head().disabled).toBe(true);
+      search.value = "";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(names()).toEqual(["--space-6", "--font-heading"]);
+      // Alt-click folds every kind at once.
+      head().dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, altKey: true }));
+      expect(names()).toEqual(["--brand", "--space-6", "--font-heading"]);
+      shadow().querySelector<HTMLElement>('.ep-vars-head[data-fold="vars:size"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, altKey: true }));
+      expect(names()).toEqual([]);
+    });
+
     it("makes a new variable from a pop-up that says what it fits", async () => {
       page(VARS_CSS, '<div class="card" data-osp-src="100">a</div>');
       boot();
@@ -1278,7 +1306,7 @@ describe("the edit mode", () => {
       return Array.from(shadow().querySelectorAll(".ed-as-list .ed-as-item")).map((b) => b.getAttribute("data-key")!);
     }
     function groups(): string[] {
-      return Array.from(shadow().querySelectorAll(".ed-as-list .ed-as-group")).map((g) => g.textContent!);
+      return Array.from(shadow().querySelectorAll(".ed-as-list .ed-as-group-name")).map((g) => g.textContent!);
     }
     function row(key: string): HTMLElement {
       const found = shadow().querySelector<HTMLElement>(`.ed-as-item[data-key="${key}"]`);
@@ -1296,6 +1324,112 @@ describe("the edit mode", () => {
     function insertOpen(): boolean {
       return !shadow().querySelector(".ed-assets")!.hasAttribute("hidden");
     }
+
+    it("folds an Insert category from its heading, and the arrow keys pass it by", () => {
+      page("", '<main data-osp-src="100"><h2 data-osp-src="110">Hi</h2><button data-osp-src="140" class="btn">a</button><p data-osp-src="170">Words</p></main>');
+      boot();
+      enter();
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      const head = (cat: string) => shadow().querySelector<HTMLElement>(`.ed-as-group[data-fold="insert:${cat}"]`)!;
+      expect(rows()).toContain("p");
+      click(head("body"));
+      expect(head("body").getAttribute("aria-expanded")).toBe("false");
+      expect(rows()).not.toContain("p");
+      expect(groups()).toContain("Body");
+      focusRow("h2");
+      shadow().querySelector(".ed-as-search")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, composed: true }));
+      expect(row("button.btn").hasAttribute("data-on")).toBe(true);
+      // Opened again, it remembers the fold.
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      expect(rows()).not.toContain("p");
+    });
+
+    const TABLES =
+      '<main data-osp-src="100">' +
+      '<table class="grid" data-osp-src="110"><tr class="head" data-osp-src="130"><td data-osp-src="150">Ann</td></tr></table>' +
+      '<table class="striped" style="width: 100%" data-osp-src="300"><tr class="top" data-osp-src="350"><td class="cell" data-osp-src="370">1</td></tr></table>' +
+      '<ul class="links" data-osp-src="500"><li data-osp-src="520">a</li></ul>' +
+      "</main>";
+
+    it("swaps a table's look for another's from Insert, keeping its words, and undoes it", async () => {
+      page("", TABLES);
+      open(document.querySelector("td")!);
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      focusRow("table.striped");
+      const swap = stageButton("Swap style");
+      expect(swap.getAttribute("data-swap")).toBe("style");
+      answers.push({
+        status: 200,
+        body: {
+          id: "e1",
+          hash: "h1",
+          edits: [],
+          swapped: {
+            how: "style",
+            parts: [
+              { at: 110, add: ["striped"], remove: ["grid"], style: "width: 100%" },
+              { at: 130, add: ["top"], remove: ["head"] },
+              { at: 150, add: ["cell"], remove: [] },
+            ],
+          },
+        },
+      });
+      const grid = document.querySelector("table")!;
+      grid.classList.add("js-sorted");
+      click(swap);
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "swap", at: 110, like: 300 });
+      expect(grid.className).toBe("js-sorted striped");
+      expect(grid.getAttribute("style")).toBe("width: 100%");
+      expect(grid.querySelector("tr")!.className).toBe("top");
+      expect(grid.querySelector("td")!.className).toBe("cell");
+      expect(grid.textContent).toBe("Ann");
+      expect(insertOpen()).toBe(false);
+
+      answers.push({ status: 200, body: { hash: "h0", edits: [] } });
+      key("z", { metaKey: true });
+      await settle();
+      expect(grid.className).toBe("js-sorted grid");
+      expect(grid.hasAttribute("style")).toBe(false);
+      expect(grid.querySelector("tr")!.className).toBe("head");
+      expect(grid.querySelector("td")!.hasAttribute("class")).toBe(false);
+    });
+
+    it("replaces a component with another of its category and another tag", async () => {
+      page("", TABLES);
+      open(document.querySelector("li")!);
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      focusRow("table.striped");
+      expect(stageButton("Replace").getAttribute("data-swap")).toBe("replace");
+      answers.push({
+        status: 200,
+        body: { id: "e1", hash: "h1", edits: [{ start: 500, end: 530, length: 120 }], relocated: [[300, 500], [350, 550], [370, 570]], swapped: { how: "replace" } },
+      });
+      click(stageButton("Replace"));
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "swap", at: 500, like: 300 });
+      expect(document.querySelector("ul")).toBeNull();
+      const tables = document.querySelectorAll("table");
+      expect(tables).toHaveLength(3);
+      expect(tables[2].getAttribute("data-osp-src")).toBe("500");
+      expect(tables[2].querySelector("td")!.getAttribute("data-osp-src")).toBe("570");
+
+      answers.push({ status: 200, body: { hash: "h0", edits: [{ start: 500, end: 620, length: 30 }] } });
+      key("z", { metaKey: true });
+      await settle();
+      expect(document.querySelectorAll("table")).toHaveLength(2);
+      expect(document.querySelector("ul")!.getAttribute("data-osp-src")).toBe("500");
+    });
+
+    it("offers no swap with nothing selected", () => {
+      page("", TABLES);
+      boot();
+      enter();
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      focusRow("table.striped");
+      expect(shadow().querySelector(".ed-as-stage [data-swap]")).toBeNull();
+    });
 
     it("adds a button in the page's own classes from Insert's basics", async () => {
       page("", '<main data-osp-src="100"><button data-osp-src="110" class="btn">a</button><button data-osp-src="140" class="btn btn-primary">b</button></main>');
@@ -2053,7 +2187,7 @@ describe("slides in Insert", () => {
   it("lists one row per layout the deck uses, first, on a deck only", () => {
     deck();
     openInsert();
-    expect(shadow().querySelector(".ed-as-list .ed-as-group")!.textContent).toBe("Slides");
+    expect(shadow().querySelector(".ed-as-list .ed-as-group-name")!.textContent).toBe("Slides");
     // No blank slide: that is the bar's Add slide.
     expect(slideRows()).toEqual(["Heading + Text", "Heading + List"]);
     expect(row("slide-Heading + List").querySelector("small")!.textContent).toBe("\u00d72");
@@ -2210,6 +2344,161 @@ describe("slides in Insert", () => {
     expect(slide.querySelector("h1")!.getAttribute("data-osp-src")).toBe("130");
     expect(slide.querySelector("p")!.textContent).toBe("Sub");
     expect(document.querySelector("h2")!.getAttribute("data-osp-src")).toBe("230");
+  });
+
+  describe("on a generated deck", () => {
+    /* The fixture's deck, every element stamped as the preview would. */
+    function generated(html: string): void {
+      const parsed = new DOMParser().parseFromString(html, "text/html");
+      document.head.innerHTML = meta() + parsed.head.querySelector("style")!.outerHTML;
+      document.body.innerHTML = parsed.querySelector("main")!.outerHTML;
+      document.body.querySelectorAll("*").forEach((n, i) => n.setAttribute("data-osp-src", String(1000 + i * 10)));
+    }
+    function keys(): string[] {
+      return Array.from(shadow().querySelectorAll(".ed-as-item")).map((n) => n.getAttribute("data-key")!);
+    }
+    function heads(): string[] {
+      return Array.from(shadow().querySelectorAll(".ed-as-group-name")).map((n) => n.textContent!);
+    }
+    function search(words: string): void {
+      const box = shadow().querySelector<HTMLInputElement>(".ed-as-search")!;
+      box.value = words;
+      box.dispatchEvent(new Event("input"));
+    }
+
+    it("reads the whole of a page of 13,000 elements, the shelf's components and the last slide's", () => {
+      generated(largeDeck());
+      expect(document.body.getElementsByTagName("*").length).toBeGreaterThan(13000);
+      openInsert();
+      // A long page starts folded: the headings and their counts, one group open.
+      const open = Array.from(shadow().querySelectorAll(".ed-as-group")).filter((h) => h.getAttribute("aria-expanded") === "true");
+      expect(open).toHaveLength(1);
+      const slideCount = Array.from(shadow().querySelectorAll('.ed-as-group[data-fold^="insert:slides"] small'))
+        .reduce((sum, n) => sum + Number(n.textContent), 0);
+      // Every library layout once, the shelf never.
+      expect(slideCount).toBe(80);
+      // Searching shows every match, folded or not: the shelf's, first in
+      // the page, and a card only the last slide has.
+      for (const key of ["div.stat-tile", "div.info-card", "span.status-badge", "div.risk-card"]) {
+        search(key);
+        expect(keys()).toContain(key);
+      }
+      search("slide");
+      expect(keys().filter((k) => k.startsWith("slide-"))).toHaveLength(80);
+      // Nothing named by its shape.
+      expect(slideRows().some((n) => /Block|Text/.test(n))).toBe(false);
+    }, 30000);
+
+    it("groups the library's layouts by data-tpl-group, with each one's density", () => {
+      generated(tinyDeck());
+      openInsert();
+      expect(heads().slice(0, 5)).toEqual(["Slides · Story", "Slides · Strategy", "Slides · Results", "Slides · Operations", "Slides · Strategy and leadership"]);
+      expect(row("slide-layout:decision memo").querySelector(".ed-as-density")!.textContent).toBe("dense");
+      expect(row("slide-layout:kpi dashboard").closest("[data-group]")!.getAttribute("data-group")).toBe("insert:slides:Story");
+      // Search reads the group's name and the layout's.
+      search("leadership");
+      expect(slideRows()).toEqual(["Section break", "Team", "Scorecard", "Pricing"]);
+      search("decision");
+      expect(slideRows()).toEqual(["Decision memo"]);
+    });
+
+    it("takes a group and a shelf by their other names", () => {
+      generated(
+        tinyDeck()
+          .replace(/data-tpl-group=/g, "data-chapter=")
+          .replace(/data-density=/g, "data-tpl-density=")
+          .replace("data-shelf", "data-component-shelf"),
+      );
+      openInsert();
+      expect(heads()[0]).toBe("Slides · Story");
+      expect(row("slide-layout:decision memo").querySelector(".ed-as-density")!.textContent).toBe("dense");
+      focusRow("div.stat-tile");
+      expect(shadow().querySelector(".ed-as-info")!.textContent).toContain("Component shelf");
+    });
+
+    it("keeps the flat Slides list when no layout has a group", () => {
+      generated(tinyDeck().replace(/ data-tpl-group="[^"]*"/g, ""));
+      openInsert();
+      expect(heads()[0]).toBe("Slides");
+      expect(heads().filter((h) => h.startsWith("Slides"))).toHaveLength(1);
+    });
+
+    it("measures a hidden component shown off screen, and leaves the page as it was", async () => {
+      generated(tinyDeck());
+      // A layout engine's answer: a box only for what is not inside display:none.
+      const shown = (n: Element): boolean => {
+        for (let a: Element | null = n; a; a = a.parentElement) if (getComputedStyle(a).display === "none") return false;
+        return true;
+      };
+      const seen: string[] = [];
+      vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+        return (shown(this) ? [{}] : []) as unknown as DOMRectList;
+      });
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const w = shown(this) && this.classList.contains("stat-tile") ? 160 : 0;
+        if (this.classList.contains("stat-tile")) seen.push(this.closest("[data-shelf]") ? "shelf:" + w : "slide:" + w);
+        return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: w / 2, width: w, height: w / 2, toJSON() {} } as DOMRect;
+      });
+      const shelf = document.querySelector("[data-shelf]")!;
+      const before = shelf.getAttribute("style");
+      openInsert();
+      // Row previews are drawn once the list is up.
+      await settle();
+      await settle();
+      vi.restoreAllMocks();
+      // The shelf's tile was measured while shown, at its own size.
+      expect(seen).toContain("shelf:160");
+      const tile = shadow().querySelector('.ed-as-item[data-key="div.stat-tile"] .ed-as-pv > *')!;
+      expect(tile.getAttribute("data-w")).toBe("160");
+      expect((tile as HTMLElement).style.zoom).not.toBe("");
+      // And put back exactly as it was.
+      expect(shelf.getAttribute("style")).toBe(before);
+      expect(document.querySelector("[data-slide-library]")!.getAttribute("style")).toBe("display:none");
+    });
+
+    it("opens a short page's groups, and keeps a fold the user chose on a long one", () => {
+      generated(tinyDeck());
+      openInsert();
+      expect(Array.from(shadow().querySelectorAll(".ed-as-group")).every((h) => h.getAttribute("aria-expanded") === "true")).toBe(true);
+    });
+
+    it("says where the one shown is from, the slides it is on, and its words, and turns the deck to one", () => {
+      generated(tinyDeck());
+      openInsert();
+      focusRow("div.stat-tile");
+      const info = shadow().querySelector(".ed-as-info")!;
+      expect(info.textContent).toContain("Component shelf");
+      expect(info.textContent).toContain("On slide");
+      // The shelf's tile stands for the rest: its words.
+      expect(info.textContent).toContain("\u201c81%\u201d");
+      const chips = Array.from(info.querySelectorAll<HTMLElement>(".ed-as-chip"));
+      expect(chips.map((c) => c.textContent)).toEqual(["1"]);
+      focusRow("div.info-card");
+      const two = Array.from(shadow().querySelectorAll<HTMLElement>(".ed-as-info .ed-as-chip")).find((c) => c.textContent === "2")!;
+      click(two);
+      const slides = Array.from(document.querySelectorAll("main > section"));
+      expect(slides[1].classList.contains("is-current")).toBe(true);
+      expect(slides[0].classList.contains("is-current")).toBe(false);
+      // A library layout says which chapter it is from.
+      focusRow("slide-layout:decision memo");
+      expect(shadow().querySelector(".ed-as-info")!.textContent).toContain("Slide library · Strategy · dense");
+    });
+
+    it("puts white words on a dark stage when what they sit on is light, and lets the ground be chosen", () => {
+      document.head.innerHTML = meta() + "<style>.ghost { color: #fff; } </style>";
+      document.body.innerHTML = '<div data-osp-src="10"><span data-osp-src="20" class="ghost badge">White</span><span data-osp-src="30" class="ghost badge">Again</span></div>';
+      openInsert();
+      focusRow("span.ghost.badge");
+      const canvas = () => shadow().querySelector<HTMLElement>(".ed-as-canvas")!;
+      expect(canvas().style.background).toBe("rgb(28, 29, 33)");
+      const tone = () => shadow().querySelector<HTMLElement>(".ed-as-tone")!;
+      expect(tone().textContent).toBe("Auto");
+      click(tone());
+      expect(tone().textContent).toBe("Light");
+      expect(canvas().style.background).toBe("rgb(255, 255, 255)");
+      click(tone());
+      expect(canvas().style.background).toBe("rgb(28, 29, 33)");
+    });
   });
 
   it("is a click, not a drag", () => {

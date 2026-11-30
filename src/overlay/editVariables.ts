@@ -339,18 +339,29 @@ export const EDIT_VARIABLES = String.raw`
       });
       if (!list.length) groups.appendChild(el("p", "ep-hint", "No variables on this page yet. New makes one, or Create variable in a colour's palette or a field's ◇."));
       else if (!shown.length) groups.appendChild(el("p", "ep-hint", "No variable matches."));
+      var ids = VAR_KINDS.map(function (k) {
+        return "vars:" + k[0];
+      });
       VAR_KINDS.forEach(function (k) {
         var these = shown.filter(function (v) {
           return v.kind === k[0];
         });
         if (!these.length) return;
-        var head = el("div", "ep-vars-head");
-        head.appendChild(el("span", null, k[1]));
-        head.appendChild(el("small", null, String(these.length)));
-        groups.appendChild(head);
-        these.forEach(function (v) {
-          groups.appendChild(variableRow(v));
+        var id = "vars:" + k[0];
+        var g = el("div", "ep-vars-group");
+        g.setAttribute("data-group", id);
+        var head = foldHead("ep-vars-head", id, k[1], these.length, !!q, ids, function (at, focus) {
+          fill();
+          // The toolbar sticks above the headings: its height is the offset.
+          keepFoldInView(ui.panel && ui.panel.body, at, top.offsetHeight, focus);
         });
+        g.appendChild(head);
+        if (head.getAttribute("aria-expanded") === "true") {
+          these.forEach(function (v) {
+            g.appendChild(variableRow(v));
+          });
+        }
+        groups.appendChild(g);
       });
       if (list.length) {
         groups.appendChild(el("p", "ep-hint ep-vars-hint", targets().length

@@ -63,6 +63,7 @@ export type EditRequest =
   | { op: "delete" | "hide" | "duplicate"; at: number }
   | { op: "slide"; at: number; like?: number }
   | { op: "replace-slide"; at: number; like: number }
+  | { op: "swap"; at: number; like: number }
   | { op: "move"; at: number; target: number; place: "before" | "after" | "inside" }
   | { op: "text"; at: number; text: string }
   | { op: "texts"; at: number; texts: string[] }
@@ -112,7 +113,15 @@ export type StyleProps = Array<[string, string]>;
 export type Relocation = Array<[number, number]>;
 
 export type OpResult =
-  | { ok: true; edits: TextEdit[]; relocated?: Relocation; created?: number; slide?: NewSlide; replaced?: ReplacedSlide }
+  | {
+      ok: true;
+      edits: TextEdit[];
+      relocated?: Relocation;
+      created?: number;
+      slide?: NewSlide;
+      replaced?: ReplacedSlide;
+      swapped?: SwappedComponent;
+    }
   | { ok: false; error: string };
 
 /**
@@ -123,6 +132,22 @@ export type OpResult =
  * survive). `placed` is how many of the slide's parts went into the new
  * layout's places, `added` how many had none and went at the end.
  */
+/**
+ * What a component swap did, for the page to show without reloading.
+ *
+ * "style": the component kept its contents and took the other's look, as
+ * class and style changes on it and on its matching parts, each by the
+ * element's stamp before the edit. Classes are added and taken away one by
+ * one, so classes a page's script toggles survive; `style` is the new
+ * inline style, null for none, and missing where it did not change.
+ *
+ * "replace": a copy of the other component took its place; `relocated` on
+ * the result says where the copy's stamps landed.
+ */
+export type SwappedComponent =
+  | { how: "style"; parts: Array<{ at: number; add: string[]; remove: string[]; style?: string | null }> }
+  | { how: "replace" };
+
 export interface ReplacedSlide {
   inner: string;
   stamps: number[];
@@ -820,7 +845,16 @@ interface SlidePart {
   tag: string;
   inner: [number, number];
   outer: [number, number];
+  /** The slide's header, footer or aside it sits in, or "body". */
+  region: string;
+  /** Its first class, for an element: a stat tile goes to a stat tile first. */
+  cls: string;
+  /** The card it is part of: the nearest classed element holding it below the slide's own columns, or null. */
+  box: [number, number] | null;
 }
+
+/** Parts of a slide that are its own region: a title band, a source line, a side note. */
+const REGIONS = new Set(["header", "footer", "aside"]);
 
 const PART_KIND: Record<string, SlidePart["kind"]> = {
   h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading",
@@ -838,7 +872,7 @@ const WORDS = new Set<SlidePart["kind"]>(["heading", "text", "quote"]);
  */
 function slideParts(node: Element, source: string): SlidePart[] {
   const out: SlidePart[] = [];
-  const walk = (parent: Element): void => {
+  const walk = (parent: Element, region: string, box: [number, number] | null): void => {
     for (const child of parent.childNodes) {
       const loc = child.sourceCodeLocation;
       if (!loc) continue;
@@ -848,7 +882,7 @@ function slideParts(node: Element, source: string): SlidePart[] {
         const words = text.trim();
         if (!words) continue;
         const start = loc.startOffset + lead;
-        out.push({ kind: "text", element: false, tag: "", inner: [start, start + words.length], outer: [start, start + words.length] });
+        out.push({ kind: "text", element: false, tag: "", inner: [start, start + words.length], outer: [start, start + words.length], region, cls: "", box });
         continue;
       }
       if (!isElement(child) || RAW_TEXT.has(child.tagName) || !child.sourceCodeLocation?.startTag) continue;
@@ -856,18 +890,55 @@ function slideParts(node: Element, source: string): SlidePart[] {
       const el = child.sourceCodeLocation;
       const outer: [number, number] = [el.startOffset, el.endOffset];
       const kind = PART_KIND[tag];
+      const inner: [number, number] = el.endTag ? [el.startTag!.endOffset, el.endTag.startOffset] : outer;
+      const within = region === "body" && REGIONS.has(tag) ? tag : region;
+      const cls = classesOf(child)[0] ?? "";
       if (kind) {
-        const inner: [number, number] = el.endTag ? [el.startTag!.endOffset, el.endTag.startOffset] : outer;
-        out.push({ kind, element: true, tag, inner, outer });
+        out.push({ kind, element: true, tag, inner, outer, region, cls, box });
       } else if (INLINE.has(tag)) {
-        out.push({ kind: "text", element: false, tag, inner: outer, outer });
+        out.push({ kind: "text", element: false, tag, inner: outer, outer, region, cls, box });
+      } else if (el.endTag && wordsOnly(child, source)) {
+        // A container of words and inline marks only (a footer's source
+        // line, a stat tile's figure and caption) is one place, kept whole.
+        out.push({ kind: "text", element: true, tag, inner, outer, region: within, cls, box });
       } else {
-        walk(child);
+        // A card: a classed element inside one of the slide's columns, not
+        // a column itself (the slide's body, its header).
+        const card = cls && parent !== node && !REGIONS.has(parent.tagName) && !REGIONS.has(tag);
+        walk(child, within, card ? outer : box);
       }
     }
   };
-  walk(node);
+  walk(node, "body", null);
   return out;
+}
+
+/**
+ * Whether an element holds words and plain inline marks and nothing else,
+ * and some words. A classed mark (a badge, a chip) is a part of its own,
+ * so what holds one is looked inside instead.
+ */
+function wordsOnly(node: Element, source: string): boolean {
+  if (node.childNodes.some((c) => isElement(c) && INLINE.has(c.tagName) && classesOf(c).length)) return false;
+  return inlineWords(node, source) === 1;
+}
+
+/** 1: inline marks and words, some of them; 0: inline marks, no words; -1: something else. */
+function inlineWords(node: Element, source: string): number {
+  let words = 0;
+  for (const child of node.childNodes) {
+    if (child.nodeName === "#text") {
+      const loc = child.sourceCodeLocation;
+      if (loc && source.slice(loc.startOffset, loc.endOffset).trim()) words = 1;
+      continue;
+    }
+    if (!isElement(child)) continue;
+    if (!INLINE.has(child.tagName)) return -1;
+    const inside = inlineWords(child, source);
+    if (inside < 0) return -1;
+    if (inside > 0) words = 1;
+  }
+  return words;
 }
 
 /** The classes a layout adds to a deck's own: its library template's, less the shared and the showing ones. */
@@ -903,10 +974,16 @@ function libraryTemplate(doc: Document, label: string): Element | null {
  * change. Its contents become the layout's, with the slide's words put
  * into the layout's places: each heading, paragraph, list and quote into
  * the next place of the same kind, then any words still without a place
- * into a heading, paragraph or quote place left over. What has no place
- * at all is still kept, at the end of the slide: words as a paragraph of
- * body text, a list or a picture as it was. A place the slide had nothing
- * for keeps the layout's own words, as a prompt.
+ * into a heading, paragraph or quote place left over. A slide built of
+ * regions (header, body, footer, aside) keeps them: a part goes to the
+ * same tag and class in its own region first (a stat tile to a stat
+ * tile, the footer's source line to the footer), and a footer's or
+ * aside's words go nowhere else. A tile or badge is a place only for its
+ * own kind. What has no place at all is still kept, in the body after the
+ * layout's last part there: a card none of whose words found a place as
+ * the card, other words as a paragraph of body text, a list or a picture
+ * as it was. A place the slide had nothing for keeps the layout's own
+ * words, as a prompt.
  */
 function replaceSlide(source: string, element: Element, doc: Document, like: Element, at: number): OpResult {
   const loc = element.sourceCodeLocation;
@@ -918,44 +995,96 @@ function replaceSlide(source: string, element: Element, doc: Document, like: Ele
     return { ok: false, error: "That isn't a layout of this deck or of its library." };
   }
 
-  // The words, and the layout's places for them.
+  // The words, and the layout's places for them. Each part looks for a
+  // place of its kind in its own region (the header's heading for the
+  // header's, the footer's source line for the footer's), then of its kind
+  // anywhere it may go, then any place for words. A footer or aside place
+  // takes only what was in a footer or aside: a source line is not where a
+  // body's words belong, nor the other way round.
   const parts = slideParts(element, source);
-  const places = slideParts(like, source).filter((p) => p.element && p.kind !== "block");
+  const all = slideParts(like, source);
+  // A tile, a card's caption or a badge (a classed container of words, or
+  // a classed inline mark) is a place only for one of its own kind; a
+  // paragraph or a heading poured into a stat tile would lose the tile.
+  const places = all.filter((p) => (p.element && p.kind !== "block") || (p.tag && p.cls));
+  const strict = (p: SlidePart): boolean => !PART_KIND[p.tag] && !REGIONS.has(p.tag);
+  const side = (r: string): boolean => r === "footer" || r === "aside";
+  const may = (place: SlidePart, part: SlidePart): boolean => place.region === part.region || (!side(place.region) && !side(part.region));
   const filled = new Map<SlidePart, SlidePart>();
-  const left: SlidePart[] = [];
-  for (const part of parts) {
-    const place = places.find((p) => !filled.has(p) && p.kind === part.kind);
-    if (place && part.kind !== "block") filled.set(place, part);
-    else left.push(part);
-  }
+  let left = parts.filter((p) => p.kind !== "block");
+  const blocks = parts.filter((p) => p.kind === "block");
+  const pass = (fits: (place: SlidePart, part: SlidePart) => boolean): void => {
+    left = left.filter((part) => {
+      const place = places.find((p) => !filled.has(p) && fits(p, part));
+      if (place) filled.set(place, part);
+      return !place;
+    });
+  };
+  pass((p, part) => !!part.tag && p.kind === part.kind && p.region === part.region && p.tag === part.tag && p.cls === part.cls);
+  pass((p, part) => !strict(p) && p.kind === part.kind && p.region === part.region);
+  pass((p, part) => !strict(p) && p.kind === part.kind && may(p, part));
+  pass((p, part) => !strict(p) && WORDS.has(part.kind) && WORDS.has(p.kind) && may(p, part));
+  // What has no place, in the slide's order; a card none of whose words
+  // found a place is kept whole, rather than taken apart into paragraphs.
+  const unplaced = new Set(left.concat(blocks));
   const added: SlidePart[] = [];
-  for (const part of left) {
-    const place = WORDS.has(part.kind) ? places.find((p) => !filled.has(p) && WORDS.has(p.kind)) : undefined;
-    if (place) filled.set(place, part);
-    else added.push(part);
+  const kept = new Set<string>();
+  for (const part of [...unplaced].sort((a, b) => a.outer[0] - b.outer[0])) {
+    const box = part.box;
+    if (box && parts.every((p) => !p.box || p.box[0] < box[0] || p.box[1] > box[1] || unplaced.has(p))) {
+      // The outermost such card, once.
+      const whole = parts
+        .map((p) => p.box)
+        .filter((b): b is [number, number] => !!b && b[0] <= box[0] && b[1] >= box[1])
+        .filter((b) => parts.every((p) => !p.box || p.box[0] < b[0] || p.box[1] > b[1] || unplaced.has(p)))
+        .sort((a, b) => a[0] - b[0])[0];
+      const key = whole.join(":");
+      if (!kept.has(key)) {
+        kept.add(key);
+        added.push({ kind: "block", element: true, tag: "", inner: whole, outer: whole, region: part.region, cls: "", box: null });
+      }
+      continue;
+    }
+    added.push(part);
   }
 
   const innerStart = tpl.startTag.endOffset;
   const innerEnd = tpl.endTag.startOffset;
   let inner = source.slice(innerStart, innerEnd);
-  const fills = [...filled.entries()].sort((a, b) => b[0].inner[0] - a[0].inner[0]);
-  for (const [place, part] of fills) {
-    const words = source.slice(part.inner[0], part.inner[1]);
-    inner = inner.slice(0, place.inner[0] - innerStart) + words + inner.slice(place.inner[1] - innerStart);
-  }
+  const splices: Array<{ start: number; end: number; text: string }> = [...filled.entries()].map(([place, part]) => ({
+    start: place.inner[0],
+    end: place.inner[1],
+    text: source.slice(part.inner[0], part.inner[1]),
+  }));
   if (added.length) {
-    const indent = inner.match(/\n([ \t]*)\S/)?.[1];
-    const end = inner.trimEnd().length;
+    // Kept in the body, after the layout's last part there: inside its
+    // content column, not after its footer, where a grid of named areas
+    // would put it somewhere of its own. A layout with no body part takes
+    // them at its end, as before.
+    const anchor = all.filter((p) => p.region === "body").pop();
+    const at = anchor ? anchor.outer[1] : innerStart + inner.trimEnd().length;
+    const lineStart = source.lastIndexOf("\n", (anchor ? anchor.outer[0] : at) - 1) + 1;
+    const lineEnd = source.indexOf("\n", at);
+    const endsLine = !source.slice(at, lineEnd < 0 ? source.length : lineEnd).trim();
+    const indent = anchor
+      ? source.slice(lineStart, anchor.outer[0]).match(/^[ \t]*/)![0]
+      : inner.match(/\n([ \t]*)\S/)?.[1];
     const extra = added
       .map((part) => {
         if (part.kind === "list" || part.kind === "block" || (part.element && part.tag === "p")) {
           return source.slice(part.outer[0], part.outer[1]);
         }
+        // A tile or card of words keeps its own element; a heading, or a
+        // footer's or aside's words, become a paragraph of body text.
+        if (part.element && part.kind === "text" && !REGIONS.has(part.tag)) return source.slice(part.outer[0], part.outer[1]);
         return `<p>${source.slice(part.inner[0], part.inner[1])}</p>`;
       })
-      .map((text) => (indent === undefined ? text : "\n" + indent + text))
+      .map((text) => (endsLine && indent !== undefined ? "\n" + indent + text : text))
       .join("");
-    inner = inner.slice(0, end) + extra + inner.slice(end);
+    splices.push({ start: at, end: at, text: extra });
+  }
+  for (const cut of splices.sort((a, b) => b.start - a.start || b.end - a.end)) {
+    inner = inner.slice(0, cut.start - innerStart) + cut.text + inner.slice(cut.end - innerStart);
   }
 
   // The start tag: the old layout's classes out, the new one's in, the label changed.
@@ -1009,6 +1138,98 @@ function replaceSlide(source: string, element: Element, doc: Document, like: Ele
 }
 
 /** Text as it may be written between tags. */
+/**
+ * The element children of a node as the file writes them: one the parser
+ * made up (a table's <tbody>, when the file has none) is looked through to
+ * the children it holds.
+ */
+function elementKids(node: Element): Element[] {
+  const out: Element[] = [];
+  for (const n of node.childNodes) {
+    if (!isElement(n)) continue;
+    if (n.sourceCodeLocation?.startTag) out.push(n);
+    else out.push(...elementKids(n));
+  }
+  return out;
+}
+
+/**
+ * Pairs each part of a component with the part of another in the same
+ * place: the same tag, the same count among its same-tag siblings, and so
+ * on down. A part with no counterpart at that count takes the last of its
+ * tag there, so the tenth row of a table looks like the other table's last
+ * row; a part with none of its tag at all is left as it is.
+ */
+function pairParts(a: Element, b: Element, out: Array<[Element, Element]>): void {
+  out.push([a, b]);
+  if (RAW_TEXT.has(a.tagName)) return;
+  const theirs = new Map<string, Element[]>();
+  for (const kid of elementKids(b)) {
+    const list = theirs.get(kid.tagName) ?? [];
+    list.push(kid);
+    theirs.set(kid.tagName, list);
+  }
+  const seen = new Map<string, number>();
+  for (const kid of elementKids(a)) {
+    const i = seen.get(kid.tagName) ?? 0;
+    seen.set(kid.tagName, i + 1);
+    const list = theirs.get(kid.tagName);
+    if (list) pairParts(kid, list[Math.min(i, list.length - 1)], out);
+  }
+}
+
+/**
+ * One component swapped for another from Insert. Of the same tag, it keeps
+ * its contents and takes the other's look: the classes and inline style of
+ * it and of each matching part. Of another tag, a copy of the other goes
+ * in its place, re-indented to its depth.
+ */
+function swapComponent(source: string, element: Element, like: Element, doc: Document): OpResult {
+  const [start, end] = rangeOf(element, source);
+  const [likeStart, likeEnd] = rangeOf(like, source);
+  if (like === element) return { ok: false, error: "That is the one selected." };
+  if ((likeStart >= start && likeStart < end) || (start >= likeStart && start < likeEnd)) {
+    return { ok: false, error: "A component can't be swapped for one inside it, or one it is inside." };
+  }
+
+  if (like.tagName === element.tagName) {
+    const pairs: Array<[Element, Element]> = [];
+    pairParts(element, like, pairs);
+    const edits: TextEdit[] = [];
+    const parts: Array<{ at: number; add: string[]; remove: string[]; style?: string | null }> = [];
+    for (const [mine, theirs] of pairs) {
+      const have = classesOf(mine);
+      const want = classesOf(theirs);
+      const add = want.filter((c) => !have.includes(c));
+      const remove = have.filter((c) => !want.includes(c));
+      const myStyle = attrOf(mine, "style") ?? null;
+      const theirStyle = attrOf(theirs, "style") ?? null;
+      if (!add.length && !remove.length && myStyle === theirStyle) continue;
+      const part: { at: number; add: string[]; remove: string[]; style?: string | null } = { at: mine.sourceCodeLocation!.startOffset, add, remove };
+      if (add.length || remove.length) edits.push(attributeEdit(mine, source, "class", want.length ? want.join(" ") : null));
+      if (myStyle !== theirStyle) {
+        edits.push(attributeEdit(mine, source, "style", theirStyle));
+        part.style = theirStyle;
+      }
+      parts.push(part);
+    }
+    if (!parts.length) return { ok: false, error: "It looks like that one already." };
+    return { ok: true, edits, swapped: { how: "style", parts } };
+  }
+
+  const mine = ownLine(source, start, end);
+  const theirs = ownLine(source, likeStart, likeEnd);
+  const from = theirs?.indent ?? "";
+  const to = mine?.indent ?? "";
+  const text = reindent(source.slice(likeStart, likeEnd), from, to);
+  return {
+    ok: true,
+    edits: [{ start, end, text }],
+    relocated: relocate(doc, source, likeStart, likeEnd, start, from, to),
+    swapped: { how: "replace" },
+  };
+}
+
 export function escapeText(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -1117,6 +1338,12 @@ export function planOp(source: string, request: EditRequest): OpResult {
       const like = elementAt(doc, request.like);
       if (!like) return { ok: false, error: GONE };
       return replaceSlide(source, element, doc, like, request.at);
+    }
+
+    case "swap": {
+      const like = elementAt(doc, request.like);
+      if (!like) return { ok: false, error: GONE };
+      return swapComponent(source, element, like, doc);
     }
 
     case "slide": {

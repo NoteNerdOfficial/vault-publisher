@@ -935,6 +935,7 @@ export class ReviewServer {
           created: planned.created,
           slide: planned.slide,
           replaced: planned.replaced,
+          swapped: planned.swapped,
           ...this.counts(history),
         },
       ];
@@ -1361,6 +1362,10 @@ export function editRequest(body: Record<string, unknown>): EditRequest | string
     if (!isOffset(body.at) || !isOffset(body.target)) return "Expected what to paste and where.";
     if (!isPlace(body.place)) return "Expected before, after or inside.";
     return { op, at: body.at, target: body.target, place: body.place };
+  }
+  if (op === "swap") {
+    if (!isOffset(body.at) || !isOffset(body.like)) return "Expected the component and the one to swap in.";
+    return { op, at: body.at, like: body.like };
   }
   if (op === "replace-slide") {
     if (!isOffset(body.at) || !isOffset(body.like)) return "Expected the slide and the layout to give it.";

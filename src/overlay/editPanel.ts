@@ -41,6 +41,7 @@ export const EDIT_PANEL = String.raw`
     slide: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 7v6"/><path d="M9 10h6"/><path d="M8 21h8"/><path d="M12 17v4"/>',
     slideMinus: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M9 10h6"/><path d="M8 21h8"/><path d="M12 17v4"/>',
     minus: '<path d="M5 12h14"/>',
+    tone: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
     close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     chev: '<path d="m6 9 6 6 6-6"/>',
     down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
@@ -669,9 +670,7 @@ export const EDIT_PANEL = String.raw`
     toggle.addEventListener("click", function (event) {
       event.stopPropagation();
       folded[id] = !closed;
-      try {
-        localStorage.setItem("osp-edit-folded", JSON.stringify(folded));
-      } catch (e) {}
+      saveFolds();
       refresh();
     });
     head.appendChild(toggle);
@@ -686,6 +685,65 @@ export const EDIT_PANEL = String.raw`
       box.appendChild(inner);
     }
     return box;
+  }
+
+  function saveFolds() {
+    try {
+      localStorage.setItem("osp-edit-folded", JSON.stringify(folded));
+    } catch (e) {}
+  }
+
+  /*
+   * A group's heading in a long list, the Variables tab's kinds and
+   * Insert's categories alike. It sticks to the top of the list while its
+   * own rows scroll under it, and a click folds the rows away, remembered
+   * with the Design tab's sections. Alt-click folds or opens every group
+   * in the list at once. While a search is typed every group shows its
+   * matches, so a fold never hides one, and the heading does not fold.
+   *
+   * redraw(id) draws the list again; the heading is then kept in view and
+   * keeps the keyboard focus it had.
+   */
+  function foldHead(cls, id, title, count, searching, ids, redraw, closedByDefault) {
+    var closed = !searching && (folded[id] !== undefined ? !!folded[id] : !!closedByDefault);
+    var b = el("button", cls);
+    b.type = "button";
+    b.setAttribute("data-fold", id);
+    b.setAttribute("aria-expanded", closed ? "false" : "true");
+    if (closed) b.setAttribute("data-closed", "");
+    b.appendChild(el("span", cls + "-name", title));
+    b.appendChild(el("small", null, String(count)));
+    b.insertAdjacentHTML("beforeend", icon("chev", 12));
+    if (searching) {
+      b.disabled = true;
+      b.title = "Every match shows while searching";
+    } else b.title = (closed ? "Show" : "Hide") + " " + title + " (Alt-click: all of them)";
+    b.addEventListener("click", function (event) {
+      event.stopPropagation();
+      var hadFocus = b.getRootNode && b.getRootNode().activeElement === b;
+      (event.altKey ? ids : [id]).forEach(function (x) {
+        folded[x] = !closed;
+      });
+      saveFolds();
+      redraw(id, hadFocus);
+    });
+    return b;
+  }
+
+  /*
+   * After a fold: the group whose heading was clicked, back in view if
+   * folding it moved it above the top of the list, under whatever sticks
+   * there (offset px); and the focus back on its heading.
+   */
+  function keepFoldInView(scroller, id, offset, focus) {
+    if (!scroller) return;
+    var g = scroller.querySelector('[data-group="' + id + '"]');
+    if (g) {
+      var over = g.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
+      if (over < 0) scroller.scrollTop += over;
+    }
+    var head = focus && scroller.querySelector('[data-fold="' + id + '"]');
+    if (head) head.focus({ preventScroll: true });
   }
 
   function stack() {

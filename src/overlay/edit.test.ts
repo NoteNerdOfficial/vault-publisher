@@ -16,10 +16,12 @@ import {
   prepareForEditing,
   shiftStamp,
   shiftsOf,
+  type TextEdit,
 } from "./edit";
 import { EditStore, ReviewServer, ReviewStore, editRequest } from "./server";
 import { parse } from "parse5";
 import { asIsPageContent } from "../publish/buildSite";
+import { tinyDeck } from "../../scripts/make-deck-fixture.mjs";
 
 /**
  * The edit notch's file half: naming elements by where they start, and
@@ -503,6 +505,47 @@ describe("a new slide", () => {
     expect(slide).toContain("<p>Left</p>");
     // The statement class came from the statement layout, so it goes.
     expect(slide.startsWith("<section class=\"slide\" data-layout=\"two-column\">")).toBe(true);
+  });
+
+  describe("on a deck of header, body, footer and aside slides", () => {
+    const DECK = tinyDeck();
+
+    function replaceWith(at: string, layout: string): { slide: string; plan: Extract<ReturnType<typeof planOp>, { ok: true }> } {
+      const like = offsetOf(DECK, `data-layout="${layout}" data-tpl-group`) - '<section class="slide" '.length;
+      const plan = planOp(DECK, { op: "replace-slide", at: offsetOf(DECK, at), like });
+      if (!plan.ok) throw new Error(plan.error);
+      const next = applyEdits(DECK, plan.edits);
+      // Its start tag stays where it was; only what follows changes.
+      const start = offsetOf(DECK, at);
+      return { slide: next.slice(start, next.indexOf("</section>", start)), plan };
+    }
+
+    it("puts each region's words in the same region, a tile in a tile, the footer's source in the footer", () => {
+      const { slide, plan } = replaceWith('<section class="slide is-current"', "Decision memo");
+      expect(slide.startsWith('<section class="slide is-current" data-layout="Decision memo" style="display:grid">')).toBe(true);
+      expect(slide).toContain("<header><h1>Every measure beat target</h1></header>");
+      expect(slide).toContain('<div class="slide-body"><div class="stat-tile"><b>18%</b><span>Lift</span></div></div>');
+      expect(slide).toContain("<footer>Source: pilot data</footer>");
+      // The layout's aside had nothing from the slide: its prompts stay.
+      expect(slide).toContain('<aside><span class="status-badge">Draft</span><p>Speaker cue</p></aside>');
+      expect(plan.replaced).toMatchObject({ placed: 3, added: 0 });
+    });
+
+    it("keeps a card with no place whole, in the body, never after the footer", () => {
+      const { slide, plan } = replaceWith('<section class="slide" data-layout="Agenda" style', "KPI dashboard");
+      expect(slide).toContain("<h1>Where we are going</h1>");
+      expect(slide).toContain("<footer>Agenda</footer>");
+      // The badge takes the layout's badge's place.
+      expect(slide).toContain('<aside><span class="status-badge">On track</span><p>Speaker cue</p></aside>');
+      // The cards have no place of their kind: each is kept whole, in the
+      // body after the layout's tile (which keeps its prompt), not poured into it.
+      expect(slide).toContain(
+        '<div class="slide-body"><div class="stat-tile"><b>0%</b><span>Metric</span></div>' +
+          '<div class="info-card"><h3>First</h3><p>The numbers</p></div><div class="info-card"><h3>Then</h3><p>The asks</p></div></div>',
+      );
+      expect(slide.indexOf("The asks")).toBeLessThan(slide.indexOf("<footer>"));
+      expect(plan.replaced).toMatchObject({ placed: 3, added: 2 });
+    });
   });
 
   it("refuses a layout that is not the deck's or its library's", () => {
@@ -1320,6 +1363,53 @@ describe("frame selection, ungroup, insert and paste", () => {
     );
     expect(next).toContain("    <li>Two <b>bold</b></li>\n    <li>Three</li>");
     expect(next).toContain("    <h2>Other</h2>\n    <li>Two <b>bold</b></li>\n  </section>");
+  });
+});
+
+describe("swapping a component for another from Insert", () => {
+  const TABLES =
+    '<!doctype html><html><head></head><body>\n' +
+    '  <table class="grid">\n    <tr class="head"><th>Name</th><th>Age</th></tr>\n    <tr><td>Ann</td><td>30</td></tr>\n    <tr><td>Bo</td><td>41</td></tr>\n    <tr><td>Cy</td><td>52</td></tr>\n  </table>\n' +
+    '  <table class="striped" style="width: 100%">\n    <tr class="top"><th>X</th></tr>\n    <tr class="row"><td class="cell">1</td></tr>\n  </table>\n' +
+    '  <ul class="links"><li>a</li></ul>\n' +
+    '  <section>\n    <dl class="facts">\n      <dt>k</dt>\n      <dd>v</dd>\n    </dl>\n  </section>\n' +
+    '</body></html>';
+
+  it("gives a table another's look and keeps every row and word", () => {
+    const plan = planOp(TABLES, { op: "swap", at: offsetOf(TABLES, '<table class="grid"'), like: offsetOf(TABLES, '<table class="striped"') });
+    if (!plan.ok) throw new Error(plan.error);
+    const next = stampsAgree(TABLES, { op: "swap", at: offsetOf(TABLES, '<table class="grid"'), like: offsetOf(TABLES, '<table class="striped"') });
+    expect(next).toContain('<table class="striped" style="width: 100%">\n    <tr class="top"><th>Name</th><th>Age</th></tr>');
+    // Rows past the other table's last take that last row's look.
+    expect(next).toContain('<tr class="row"><td class="cell">Ann</td><td class="cell">30</td></tr>');
+    expect(next).toContain('<tr class="row"><td class="cell">Cy</td><td class="cell">52</td></tr>');
+    expect(plan.swapped).toMatchObject({ how: "style" });
+    if (plan.swapped?.how !== "style") return;
+    expect(plan.swapped.parts[0]).toEqual({ at: offsetOf(TABLES, '<table class="grid"'), add: ["striped"], remove: ["grid"], style: "width: 100%" });
+    expect(plan.swapped.parts[1]).toEqual({ at: offsetOf(TABLES, '<tr class="head"'), add: ["top"], remove: ["head"] });
+  });
+
+  it("puts a component of another tag in the place of one, at its depth", () => {
+    const next = stampsAgree(
+      TABLES,
+      { op: "swap", at: offsetOf(TABLES, '<ul class="links"'), like: offsetOf(TABLES, '<dl class="facts"') },
+      true,
+    );
+    expect(next).toContain('  <dl class="facts">\n    <dt>k</dt>\n    <dd>v</dd>\n  </dl>\n  <section>');
+    expect(next).not.toContain("links");
+  });
+
+  it("refuses one inside the other, and one that looks the same already", () => {
+    const inner = planOp(TABLES, { op: "swap", at: offsetOf(TABLES, "<section>"), like: offsetOf(TABLES, '<dl class="facts"') });
+    expect(inner.ok).toBe(false);
+    const done = applyEdits(TABLES, (planOp(TABLES, { op: "swap", at: offsetOf(TABLES, '<table class="grid"'), like: offsetOf(TABLES, '<table class="striped"') }) as { edits: TextEdit[] }).edits);
+    const again = planOp(done, { op: "swap", at: offsetOf(done, "<table"), like: offsetOf(done, '<table class="striped" style="width: 100%">\n    <tr class="top"><th>X') });
+    expect(again).toEqual({ ok: false, error: "It looks like that one already." });
+  });
+
+  it("checks the request's shape at the route", () => {
+    expect(editRequest({ op: "swap", at: 10, like: 40 })).toEqual({ op: "swap", at: 10, like: 40 });
+    expect(typeof editRequest({ op: "swap", at: 10 })).toBe("string");
   });
 });
 

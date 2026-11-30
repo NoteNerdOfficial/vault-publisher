@@ -672,9 +672,12 @@ over, and its heading ready to type over. **Replace slide 3** gives the
 slide on screen that layout instead, and keeps every word on it: each
 heading, paragraph, list and quote goes into the next place of the same
 kind in the new layout, words still without a place go into any heading,
-paragraph or quote place left over, and whatever has no place at all goes
-at the end of the slide, words as body text and lists and pictures as they
-were. A place the slide had nothing for keeps the layout's own words. The
+paragraph or quote place left over, and whatever has no place at all is
+kept in the slide's body, words as body text, lists and pictures as they
+were, and a card none of whose words found a place as the card. On slides
+built of `<header>`, `<footer>` and `<aside>` regions, words stay in their
+region, and a classed tile or badge goes to one of its own kind. A place
+the slide had nothing for keeps the layout's own words. The
 slide keeps its id and its place in the deck; only its layout's classes,
 its label and its contents change, and Undo puts it back. Slides are added
 and replaced with these buttons rather than dragged, since a slide's place
@@ -699,6 +702,25 @@ The examples are styled by the page's stylesheet wherever the library sits,
 so a rule scoped to the deck (`.deck .slide`) doesn't reach one outside it.
 Put the library inside the deck's container if its rules are scoped that way.
 A deck's own script may only count a new or deleted slide after **Reload**.
+
+**Making a deck work well with Insert.** None of this is required: a deck
+is found by how it behaves, and its components from its own markup. A few
+optional attributes make Insert's list better:
+
+| Attribute | On | Gives you |
+|---|---|---|
+| `data-slide-library` | a hidden element holding one example of each layout | **Slides** offers those layouts, never counted as slides |
+| `data-layout` (or `data-template`, `data-slide-layout`) | each slide and library layout | layouts named by your labels, not by their shape |
+| `data-tpl-group` (or `data-group`, `data-chapter`, `data-section`) | each library layout | **Slides** grouped under a heading per group |
+| `data-density` (or `data-tpl-density`) | each library layout | a small tag on the row, such as `dense` |
+| `data-shelf` (or `data-component-shelf`) | a hidden element holding your components | the stage says a component is from the shelf |
+
+Long lists start folded, with the group holding what Insert opened on left
+open. The stage under the list shows where the item comes from, the slides
+it is on (a click turns the deck there), its size, its other looks and its
+words, on a ground its words can be seen on (**Auto**, **Light** or
+**Dark**). The guide vault's *Building a slide deck for Edit mode* has a
+full example and how Replace keeps a slide's words.
 
 **The panel** docks to the left or the right and has three tabs:
 
