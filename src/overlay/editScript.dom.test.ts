@@ -1691,3 +1691,141 @@ describe("the edit mode", () => {
     expect(shadow().querySelector('.co-mode[data-mode="edit"]')?.hasAttribute("data-active")).toBe(true);
   });
 });
+
+describe("adding a slide", () => {
+  function deck(): void {
+    document.body.innerHTML = [
+      '<main data-osp-src="50" class="deck">',
+      '<section data-osp-src="100" id="one" class="slide active"><h1 data-osp-src="130">One</h1></section>',
+      '<section data-osp-src="200" class="slide" hidden><h1 data-osp-src="230">Two</h1></section>',
+      "</main>",
+    ].join("");
+  }
+
+  function slideButton(): HTMLButtonElement {
+    const found = Array.from(shadow().querySelectorAll<HTMLButtonElement>(".ed-btn")).find((b) =>
+      b.textContent?.includes("Add slide"),
+    );
+    if (!found) throw new Error("no Add slide button");
+    return found;
+  }
+
+  it("is not offered on a page that is not a deck", () => {
+    boot();
+    enter();
+    click(document.querySelector("h1"));
+    expect(slideButton().hidden).toBe(true);
+  });
+
+  it("is offered on a deck, writes an empty slide after the one on screen, and turns to it", async () => {
+    deck();
+    boot();
+    enter();
+    click(document.querySelector("h1"));
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    click(document.querySelector("h1"));
+    expect(slideButton().hidden).toBe(false);
+
+    answers.push({
+      status: 200,
+      body: {
+        id: "e1",
+        hash: "h1",
+        edits: [{ start: 175, end: 175, length: 60 }],
+        created: 175,
+        slide: { cls: "slide", heading: "h1", headingCls: "", headingAt: 198 },
+      },
+    });
+    click(slideButton());
+    await settle();
+
+    expect(calls[0].body).toMatchObject({ op: "slide", at: 100 });
+    const slides = document.querySelectorAll("section");
+    expect(slides).toHaveLength(3);
+    const [one, made, two] = Array.from(slides);
+    expect(made.getAttribute("data-osp-src")).toBe("175");
+    expect(made.querySelector("h1")!.getAttribute("data-osp-src")).toBe("198");
+    expect(made.textContent).toBe("New slide");
+    expect(two.getAttribute("data-osp-src")).toBe("260");
+    // The deck's state moved: the new slide is up, the old one hidden like the rest.
+    expect(made.className).toBe("slide active");
+    expect(made.hasAttribute("hidden")).toBe(false);
+    expect(one.hasAttribute("hidden")).toBe(true);
+    expect(one.className).toBe("slide");
+    // Its own name stays its own.
+    expect(one.id).toBe("one");
+    expect(made.id).toBe("");
+
+    answers.push({ status: 200, body: { hash: "h0", edits: [{ start: 175, end: 235, length: 0 }] } });
+    key("Escape");
+    key("z", { metaKey: true });
+    await settle();
+    expect(document.querySelectorAll("section")).toHaveLength(2);
+    expect(one.hasAttribute("hidden")).toBe(false);
+    expect(one.className).toBe("slide active");
+    expect(two.getAttribute("data-osp-src")).toBe("200");
+  });
+});
+
+describe("keys while one of the overlay's own buttons has focus", () => {
+  function editButton(): HTMLButtonElement {
+    const b = shadow().querySelector<HTMLButtonElement>('.co-mode[data-mode="edit"]');
+    if (!b) throw new Error("no edit button");
+    return b;
+  }
+
+  function pressIn(target: Element, name: string, code: string, init: KeyboardEventInit = {}): void {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: name, code, bubbles: true, composed: true, cancelable: true, ...init }));
+  }
+
+  function bare(): boolean {
+    return shadow().querySelector(".osp-overlay")!.hasAttribute("data-bare");
+  }
+
+  it("gives the keyboard back to the page when the notch's Edit button turns Edit mode on", () => {
+    boot();
+    // Where a click focuses a button (Obsidian's Electron), the Edit button
+    // still has focus when Edit mode starts.
+    editButton().focus();
+    expect(shadow().activeElement).toBe(editButton());
+    enter();
+    expect(shadow().activeElement).toBeNull();
+  });
+
+  it("still takes Cmd shortcuts when a button of ours has focus", async () => {
+    boot();
+    enter();
+    click(document.querySelector("#lede"));
+    editButton().focus();
+
+    pressIn(editButton(), "\\", "Backslash", { metaKey: true });
+    expect(bare()).toBe(true);
+    pressIn(editButton(), "\\", "Backslash", { metaKey: true });
+    expect(bare()).toBe(false);
+
+    // jsdom has no layout, so the click selected the outermost block, the section.
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 220, end: 220, length: 120 }], relocated: [[100, 220]] } });
+    pressIn(editButton(), "d", "KeyD", { metaKey: true });
+    await settle();
+    expect(calls[0]?.body).toMatchObject({ op: "duplicate", at: 100 });
+  });
+
+  it("leaves every key to a text field of ours", () => {
+    boot();
+    enter();
+    const field = document.createElement("input");
+    shadow().querySelector(".osp-overlay")!.appendChild(field);
+    field.focus();
+    pressIn(field, "\\", "Backslash", { metaKey: true });
+    expect(bare()).toBe(false);
+    field.remove();
+  });
+
+  it("keeps a click on one of our buttons from taking focus", () => {
+    boot();
+    enter();
+    const press = new MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true });
+    editButton().dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+  });
+});

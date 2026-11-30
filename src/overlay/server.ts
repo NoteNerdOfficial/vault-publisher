@@ -933,6 +933,7 @@ export class ReviewServer {
           edits: html ? shiftsOf(planned.edits) : [],
           relocated: planned.relocated,
           created: planned.created,
+          slide: planned.slide,
           ...this.counts(history),
         },
       ];
@@ -1360,7 +1361,7 @@ export function editRequest(body: Record<string, unknown>): EditRequest | string
     if (!isPlace(body.place)) return "Expected before, after or inside.";
     return { op, at: body.at, target: body.target, place: body.place };
   }
-  if (op !== "delete" && op !== "hide" && op !== "duplicate" && op !== "move" && op !== "text") {
+  if (op !== "delete" && op !== "hide" && op !== "duplicate" && op !== "slide" && op !== "move" && op !== "text") {
     return "Unknown edit.";
   }
   if (!isOffset(body.at)) return "Expected an element.";

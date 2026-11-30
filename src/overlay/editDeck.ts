@@ -1,0 +1,199 @@
+/**
+ * Edit mode's slide decks, as they run in the browser: spliced into
+ * `EDIT_SCRIPT`'s closure after the tools.
+ *
+ * Kept as a raw string like the other parts. Nothing here may contain a
+ * backtick or a dollar sign followed by a brace.
+ *
+ * **What a deck is** is the review overlay's rule, read the same way (see
+ * the view section of `overlayScript.ts`): a run of same-tag siblings of
+ * which exactly one is shown and at least one is hidden. That is a
+ * structural signature, not a naming convention, so it finds a deck built
+ * by hand, by a generator or by a framework without knowing which, and an
+ * ordinary page, where nothing behaves that way, never gets the button.
+ * The two scripts are separate closures, so the walk is repeated here
+ * rather than shared, and it has to stay the same rule: a page Edit mode
+ * calls a deck is a page whose comments the overlay keeps per slide.
+ *
+ * **Add slide** writes an empty slide after the one on screen (see
+ * `newSlide` in `edit.ts` for what goes in the file), builds the same
+ * element on the page, and turns the deck to it the way the overlay turns
+ * to a comment's slide: by swapping the attributes that carry which page is
+ * up. The deck's own script is not asked, because there is no way to ask
+ * it; its counter is out of step until the next Prev or Next, and a deck
+ * that lists its slides once at load only counts the new one after Reload.
+ * The page is not reloaded for it, so the edit stays on the undo stack and
+ * the deck stays where the user was.
+ */
+export const EDIT_DECK = String.raw`
+  /* --- slide decks ----------------------------------------------------- */
+
+  var DECK_SCAN_LIMIT = 600;
+  var DECK_STATE_ATTRS = [
+    "class", "style", "hidden", "open", "aria-hidden", "aria-selected", "aria-current",
+    "aria-expanded", "data-active", "data-state", "data-current", "data-visible",
+  ];
+
+  /* Whether this element itself is shown, saying nothing about its parents. */
+  function deckShown(node) {
+    if (node.hasAttribute("hidden")) return false;
+    if (node.getAttribute("aria-hidden") === "true") return false;
+    var style = window.getComputedStyle(node);
+    if (style.display === "none") return false;
+    if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+    if (style.opacity === "0") return false;
+    var body = document.body;
+    var laidOut = body && (body.offsetWidth || body.offsetHeight);
+    if (laidOut && !(node.offsetWidth || node.offsetHeight || node.getClientRects().length)) return false;
+    return true;
+  }
+
+  /*
+   * Every run of same-tag siblings with one page up and the rest hidden, as
+   * { members, shown }, outermost first.
+   */
+  function deckGroupsHere() {
+    if (!document.body) return [];
+    var found = [];
+    var queue = [document.body];
+    var seen = 0;
+    while (queue.length && seen < DECK_SCAN_LIMIT) {
+      var parent = queue.shift();
+      var groups = Object.create(null);
+      var order = [];
+      var shown = [];
+      for (var i = 0; i < parent.children.length; i++) {
+        var kid = parent.children[i];
+        if (ours(kid)) continue;
+        seen++;
+        var up = deckShown(kid);
+        if (up) shown.push(kid);
+        var tag = "t" + kid.tagName.toLowerCase();
+        if (!groups[tag]) {
+          groups[tag] = { members: [], shown: [] };
+          order.push(tag);
+        }
+        groups[tag].members.push(kid);
+        if (up) groups[tag].shown.push(kid);
+      }
+      for (var g = 0; g < order.length; g++) {
+        var group = groups[order[g]];
+        if (group.shown.length === 1 && group.members.length > 1) {
+          found.push({ members: group.members, shown: group.shown[0] });
+        }
+      }
+      for (var j = 0; j < shown.length; j++) queue.push(shown[j]);
+    }
+    return found;
+  }
+
+  /*
+   * The deck a new slide goes into: the innermost one whose page on screen
+   * holds the selection, or else the outermost on the page. Null on a page
+   * that is not a deck.
+   *
+   * The walk reads computed styles, and the bar is refreshed on every
+   * pointer move, so the answer is kept for a moment rather than asked for
+   * each time; a page turn is seen within that moment.
+   */
+  var deckSeen = null;
+  var deckSeenAt = 0;
+  function currentDeck(fresh) {
+    var now = Date.now();
+    if (!fresh && now - deckSeenAt < 400) return deckSeen;
+    deckSeenAt = now;
+    var groups = deckGroupsHere();
+    var pick = null;
+    for (var i = 0; i < groups.length; i++) {
+      if (selected && groups[i].shown.contains(selected)) pick = groups[i];
+    }
+    deckSeen = pick || groups[0] || null;
+    return deckSeen;
+  }
+
+  /* Takes another page's attribute as this one's, or drops it. */
+  function copyAttr(to, from, name) {
+    var value = from.getAttribute(name);
+    if (value === null) to.removeAttribute(name);
+    else to.setAttribute(name, value);
+  }
+
+  /* Swaps which of two pages is up, in the deck's own vocabulary. */
+  function swapDeckState(a, b) {
+    for (var i = 0; i < DECK_STATE_ATTRS.length; i++) {
+      var name = DECK_STATE_ATTRS[i];
+      var fromA = a.getAttribute(name);
+      copyAttr(a, b, name);
+      if (fromA === null) b.removeAttribute(name);
+      else b.setAttribute(name, fromA);
+    }
+  }
+
+  function addSlide() {
+    if (busy || editing || unavailable || stale) return;
+    var deck = currentDeck(true);
+    if (!deck) {
+      message = "This page isn't a slide deck: no run of pages with one shown at a time.";
+      return refresh();
+    }
+    var from = deck.shown;
+    var why = whyNot(from);
+    if (why) {
+      message = why;
+      return refresh();
+    }
+    // A page of the deck that is hidden, for how this deck hides one.
+    var asHidden = null;
+    for (var m = 0; m < deck.members.length && !asHidden; m++) {
+      if (deck.members[m] !== from) asHidden = deck.members[m];
+    }
+    var name = label(from);
+    var made = null;
+    var heading = null;
+    act(
+      { op: "slide", at: stampOf(from) },
+      "new slide after " + name,
+      function (data) {
+        remap(data.edits);
+        if (!made) {
+          var info = data.slide;
+          made = document.createElement(from.tagName.toLowerCase());
+          if (info.cls) made.className = info.cls;
+          made.setAttribute(ATTR, String(data.created));
+          heading = document.createElement(info.heading);
+          if (info.headingCls) heading.className = info.headingCls;
+          heading.textContent = "New slide";
+          heading.setAttribute(ATTR, String(info.headingAt));
+          made.appendChild(heading);
+        }
+        quiet(function () {
+          from.parentNode.insertBefore(made, from.nextSibling);
+          // Hidden the way this deck hides a page, then turned to.
+          if (asHidden) {
+            for (var i = 0; i < DECK_STATE_ATTRS.length; i++) {
+              if (DECK_STATE_ATTRS[i] !== "class") copyAttr(made, asHidden, DECK_STATE_ATTRS[i]);
+            }
+          }
+          swapDeckState(from, made);
+        });
+        deckSeenAt = 0;
+      },
+      function (back) {
+        quiet(function () {
+          swapDeckState(made, from);
+          made.remove();
+        });
+        remap(back.edits);
+        if (selected && made.contains(selected)) selected = null;
+        deckSeenAt = 0;
+      },
+      function () {
+        select(heading);
+        message = "Added a slide after " + name + ". Undo with " + UNDO_KEY +
+          ". If the deck's own arrows skip it, Reload.";
+        if (retypable(heading)) startText();
+        else refresh();
+      },
+    );
+  }
+`;

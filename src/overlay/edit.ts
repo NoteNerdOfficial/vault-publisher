@@ -60,7 +60,7 @@ export interface EditShift {
 
 /** One thing the notch asks for, naming elements by their stamps. */
 export type EditRequest =
-  | { op: "delete" | "hide" | "duplicate"; at: number }
+  | { op: "delete" | "hide" | "duplicate" | "slide"; at: number }
   | { op: "move"; at: number; target: number; place: "before" | "after" | "inside" }
   | { op: "text"; at: number; text: string }
   | { op: "texts"; at: number; texts: string[] }
@@ -110,8 +110,20 @@ export type StyleProps = Array<[string, string]>;
 export type Relocation = Array<[number, number]>;
 
 export type OpResult =
-  | { ok: true; edits: TextEdit[]; relocated?: Relocation; created?: number }
+  | { ok: true; edits: TextEdit[]; relocated?: Relocation; created?: number; slide?: NewSlide }
   | { ok: false; error: string };
+
+/**
+ * What the page needs to build a new slide of its own, without being sent
+ * markup: the slide's classes, and its heading's tag, classes and offset.
+ * The slide itself starts at the result's `created`.
+ */
+export interface NewSlide {
+  cls: string;
+  heading: string;
+  headingCls: string;
+  headingAt: number;
+}
 
 /**
  * Elements that can sit among words without changing what the words are:
@@ -606,6 +618,91 @@ function placeBeside(
   return { edit: { start: put.at, end: put.at, text: put.text }, prefix: put.prefix, indents };
 }
 
+/**
+ * Classes a deck switches on and off to say which slide is up. Never copied
+ * onto a new slide, which would otherwise arrive already "showing" beside
+ * the one that is.
+ */
+const SLIDE_STATE = new Set([
+  "active", "current", "present", "past", "future", "visible", "show", "shown",
+  "selected", "is-active", "is-current", "is-visible", "on",
+]);
+
+function classesOf(element: Element): string[] {
+  const value = element.attrs.find((attr) => attr.name === "class")?.value ?? "";
+  return value.split(/\s+/).filter(Boolean);
+}
+
+function firstHeading(node: Element): Element | null {
+  for (const child of node.childNodes) {
+    if (!isElement(child) || RAW_TEXT.has(child.tagName)) continue;
+    if (/^h[1-6]$/.test(child.tagName)) return child;
+    const found = firstHeading(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * An empty slide after the given one, holding a placeholder heading.
+ *
+ * It takes the slide's tag and the classes every slide of that tag beside
+ * it shares, so the deck's stylesheet styles it like the rest and a class
+ * only the first slide carries -- the one marking it as showing -- stays
+ * off. No id, no inline style, no `hidden`: those are one slide's own, and
+ * a copied id would give two slides the same name. The heading is the
+ * slide's first heading's level and classes, or an `h2`.
+ */
+function newSlide(source: string, element: Element): OpResult {
+  if (RAW_TEXT.has(element.tagName) || !element.sourceCodeLocation?.endTag) {
+    return { ok: false, error: "That isn't a slide a new one can be modelled on." };
+  }
+  const parent = element.parentNode;
+  const siblings = parent && "childNodes" in parent
+    ? parent.childNodes.filter((n): n is Element => isElement(n) && n.tagName === element.tagName)
+    : [element];
+  const shared = siblings.reduce(
+    (common, sibling) => common.filter((c) => classesOf(sibling).includes(c)),
+    classesOf(element),
+  );
+  const cls = shared.filter((c) => !SLIDE_STATE.has(c.toLowerCase())).join(" ");
+
+  const head = firstHeading(element);
+  const heading = head?.tagName ?? "h2";
+  const headingCls = head ? classesOf(head).join(" ") : "";
+
+  const [start, end] = rangeOf(element, source);
+  const line = ownLine(source, start, end);
+  const open = `<${element.tagName}${classAttribute(cls)}>`;
+  const headingMarkup = `<${heading}${classAttribute(headingCls)}>New slide</${heading}>`;
+  const close = `</${element.tagName}>`;
+
+  let markup: string;
+  let headingOffset: number;
+  if (line) {
+    // Indented the way the slide's own first line inside is, where it has one.
+    const innerStart = element.sourceCodeLocation.startTag!.endOffset;
+    const inner = source.slice(innerStart, element.sourceCodeLocation.endTag.startOffset).match(/\n([ \t]*)\S/);
+    const indent = inner && inner[1].length > line.indent.length ? inner[1] : line.indent + stepOf(line.indent);
+    const lead = open + line.newline + indent;
+    markup = lead + headingMarkup + line.newline + line.indent + close;
+    headingOffset = lead.length;
+  } else {
+    markup = open + headingMarkup + close;
+    headingOffset = open.length;
+  }
+
+  const put = placeBeside(source, element, "after", markup, "");
+  if (!put) return { ok: false, error: "A new slide can't go there." };
+  const created = put.edit.start + put.prefix;
+  return {
+    ok: true,
+    edits: [put.edit],
+    created,
+    slide: { cls, heading, headingCls, headingAt: created + headingOffset },
+  };
+}
+
 /** Text as it may be written between tags. */
 export function escapeText(text: string): string {
   return text
@@ -710,6 +807,9 @@ export function planOp(source: string, request: EditRequest): OpResult {
         relocated: relocate(doc, source, start, end, copy.at + copy.prefix),
       };
     }
+
+    case "slide":
+      return newSlide(source, element);
 
     case "move": {
       const target = elementAt(doc, request.target);

@@ -288,6 +288,68 @@ describe("duplicate, move and text", () => {
   });
 });
 
+describe("a new slide", () => {
+  const DECK = [
+    "<!doctype html>",
+    "<html>",
+    "<body>",
+    "  <main class=\"deck\">",
+    "    <section id=\"intro\" class=\"slide active\" style=\"color: red\">",
+    "      <h1 class=\"title\">Hello</h1>",
+    "      <p>One</p>",
+    "    </section>",
+    "    <section class=\"slide\" hidden>",
+    "      <h2>Two</h2>",
+    "    </section>",
+    "    <footer class=\"slide\">3 / 3</footer>",
+    "  </main>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+
+  function added(at: number): { next: string; plan: Extract<ReturnType<typeof planOp>, { ok: true }> } {
+    const plan = planOp(DECK, { op: "slide", at });
+    if (!plan.ok) throw new Error(plan.error);
+    return { next: applyEdits(DECK, plan.edits), plan };
+  }
+
+  it("goes after the slide on screen, in the deck's own indentation", () => {
+    const { next } = added(offsetOf(DECK, "<section id"));
+    expect(next).toContain(
+      "    </section>\n    <section class=\"slide\">\n      <h1 class=\"title\">New slide</h1>\n    </section>\n    <section class=\"slide\" hidden>",
+    );
+  });
+
+  it("takes only the classes every same-tag slide shares, and none of one slide's own state", () => {
+    const { plan } = added(offsetOf(DECK, "<section id"));
+    expect(plan.slide).toMatchObject({ cls: "slide", heading: "h1", headingCls: "title" });
+    const { next } = added(offsetOf(DECK, "<section id"));
+    const made = next.slice(offsetOf(next, "</section>\n    <section class=\"slide\">\n") + 15);
+    expect(made.slice(0, made.indexOf("</section>"))).not.toMatch(/id=|style=|hidden|active/);
+  });
+
+  it("says where the slide and its heading start in the new file", () => {
+    const { next, plan } = added(offsetOf(DECK, "<section class=\"slide\" hidden"));
+    expect(next.slice(plan.created!).startsWith("<section class=\"slide\">\n      <h2>New slide</h2>")).toBe(true);
+    expect(next.slice(plan.slide!.headingAt).startsWith("<h2>New slide</h2>")).toBe(true);
+  });
+
+  it("uses an h2 when the slide has no heading, and stays on one line when the slide does", () => {
+    const source = "<body><div class=\"s on\"><p>a</p></div><div class=\"s\"></div></body>";
+    const plan = planOp(source, { op: "slide", at: offsetOf(source, "<div") });
+    if (!plan.ok) throw new Error(plan.error);
+    const next = applyEdits(source, plan.edits);
+    expect(next).toContain("<p>a</p></div><div class=\"s\"><h2>New slide</h2></div><div class=\"s\">");
+    expect(next.slice(plan.slide!.headingAt).startsWith("<h2>")).toBe(true);
+  });
+
+  it("is a request the route accepts", () => {
+    expect(editRequest({ op: "slide", at: 4 })).toEqual({ op: "slide", at: 4 });
+    expect(typeof editRequest({ op: "slide" })).toBe("string");
+  });
+});
+
 describe("editRequest", () => {
   it("accepts each shape and refuses anything else", () => {
     expect(editRequest({ op: "move", at: 1, target: 2, place: "after" })).toEqual({

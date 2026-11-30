@@ -39,6 +39,7 @@ import { EDIT_PANEL } from "./editPanel";
 import { EDIT_TOOLS } from "./editTools";
 import { EDIT_DESCRIBE } from "./editDescribe";
 import { EDIT_ASSETS } from "./editAssets";
+import { EDIT_DECK } from "./editDeck";
 import { EDIT_VARIABLES } from "./editVariables";
 
 /**
@@ -1133,6 +1134,43 @@ export const EDIT_SCRIPT = `(function () {
     return !!(h && node && (node === h || (node.nodeType === 1 && h.contains(node))));
   }
 
+  /*
+   * Whether keys pressed here are words for a field of ours: a text box in
+   * the panel, the Describe prompt. Those keep every key. A button of ours
+   * holding focus does not: it only has focus because it was clicked.
+   */
+  function typingIn(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.isContentEditable) return true;
+    var tag = node.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag !== "INPUT") return false;
+    return !/^(button|submit|reset|checkbox|radio|range|color|file|image)$/i.test(node.type || "");
+  }
+
+  /*
+   * Hands the keyboard back to the page.
+   *
+   * Where a click on a button focuses it -- Obsidian's Electron does, Chrome
+   * on a Mac does not -- the notch's Edit button kept focus after it turned
+   * Edit mode on, and a click on the page cannot take it back: Edit mode
+   * cancels the press so the page's own links stay still. Every key then
+   * landed on the overlay, which \`onKey\` leaves alone, and no shortcut
+   * worked until something else took focus.
+   */
+  function releaseFocus() {
+    var focused = host && host.shadow && host.shadow.activeElement;
+    if (focused && !typingIn(focused) && focused.blur) focused.blur();
+  }
+
+  /* Keeps a press on one of our buttons from taking focus off the page. */
+  function keepPageFocus(event) {
+    var node = event.composedPath ? event.composedPath()[0] : event.target;
+    if (!node || node.nodeType !== 1 || !node.closest || typingIn(node)) return;
+    if (node.closest("[draggable=true]")) return;
+    if (node.closest("button")) event.preventDefault();
+  }
+
   function isRoot(el) {
     return !el || el === document.body || el === document.documentElement;
   }
@@ -1968,6 +2006,7 @@ export const EDIT_SCRIPT = `(function () {
 ${EDIT_COLOUR}
 ${EDIT_LAYOUT}
 ${EDIT_TOOLS}
+${EDIT_DECK}
 ${EDIT_PANEL}
 ${EDIT_VARIABLES}
 ${EDIT_DESCRIBE}
@@ -2171,7 +2210,13 @@ ${EDIT_ASSETS}
   }
 
   function onKey(event) {
-    if (ours(event.target)) return;
+    if (ours(event.target)) {
+      // Typing in a field of ours keeps every key, and a focused button of
+      // ours keeps plain keys (Enter, Space and the arrows work it). A
+      // shortcut with Cmd or Ctrl is Edit mode's wherever focus sits.
+      var inner = event.composedPath ? event.composedPath()[0] : null;
+      if (typingIn(inner) || !(event.metaKey || event.ctrlKey)) return;
+    }
     var key = String(event.key || "");
     var plainLetter = LETTERS[key.toLowerCase()] && !(event.metaKey || event.ctrlKey || event.altKey);
     // A framed screen holds the selection: its keys, even pressed out here.
@@ -2459,6 +2504,10 @@ ${EDIT_ASSETS}
     moreBtn.classList.add("ed-quiet", "ed-tool", "ed-more");
     moreBtn.setAttribute("aria-label", "Insert");
     moreBtn.insertAdjacentHTML("beforeend", icon("chev", 10));
+    // Only on a slide deck: an empty slide after the one on screen.
+    var slideBtn = barButton("slide", "Add slide", "Add an empty slide after this one, styled like the deck's others", addSlide);
+    slideBtn.classList.add("ed-quiet", "ed-tool");
+    slideBtn.hidden = true;
     var historyBtn = barButton("history", "History", "History: every edit this session, with Undo to here", showHistory);
     var describeBtn = barButton("describe", "Describe", "Describe a change here for an AI coding tool, with the code behind it (/)", openDescribe);
     describeBtn.classList.add("ed-describe-btn");
@@ -2480,6 +2529,7 @@ ${EDIT_ASSETS}
       actions.appendChild(tools[kind]);
     });
     actions.appendChild(moreBtn);
+    actions.appendChild(slideBtn);
     actions.appendChild(el("span", "ed-gap"));
     actions.appendChild(describeBtn);
     actions.appendChild(el("span", "ed-gap"));
@@ -2521,6 +2571,7 @@ ${EDIT_ASSETS}
       copyBtn: copyBtn,
       tools: tools,
       moreBtn: moreBtn,
+      slideBtn: slideBtn,
       historyBtn: historyBtn,
       describeBtn: describeBtn,
       describe: describe,
@@ -2975,6 +3026,8 @@ ${EDIT_ASSETS}
       ui.tools[kind].toggleAttribute("data-armed", !!placing && placing.kind === kind);
     }
     ui.moreBtn.disabled = !canInsert;
+    ui.slideBtn.hidden = !currentDeck();
+    ui.slideBtn.disabled = !canInsert;
     // Open, Insert looks pressed like any button with a pop-up; blue is for a tool being placed.
     ui.moreBtn.toggleAttribute("data-armed", !!placing && !placing.drag && MORE.indexOf(placing.kind) >= 0);
     if (assetsOpen) ui.moreBtn.setAttribute("aria-expanded", "true");
@@ -3043,12 +3096,14 @@ ${EDIT_ASSETS}
       window.addEventListener("keyup", onKey, true);
       window.addEventListener("keypress", onKey, true);
       window.addEventListener("blur", onWindowBlur);
+      if (host.shadow) host.shadow.addEventListener("mousedown", keepPageFocus, true);
       if (!child) {
         remember(true);
         self.children.forEach(function (screen) {
           screen.enter(overlay);
         });
       }
+      releaseFocus();
       refresh();
       tick();
     },
@@ -3071,6 +3126,7 @@ ${EDIT_ASSETS}
       window.removeEventListener("keyup", onKey, true);
       window.removeEventListener("keypress", onKey, true);
       window.removeEventListener("blur", onWindowBlur);
+      if (host && host.shadow) host.shadow.removeEventListener("mousedown", keepPageFocus, true);
       passthrough = false;
       if (frame !== null) window.cancelAnimationFrame(frame);
       frame = null;

@@ -603,8 +603,8 @@ press Esc to go back up. Shift-click adds layers to the selection.
 Right-click opens a menu with the same actions as the bar.
 
 **The bar** under the page has **Edit text**, **Duplicate**, **Hide** and
-**Delete**, then the insert tools and **Insert**, then **Describe**, **Undo**,
-**Redo** and **History**.
+**Delete**, then the insert tools and **Insert** (and **Add slide** on a
+slide deck), then **Describe**, **Undo**, **Redo** and **History**.
 Drag a layer to move it, or to reorder it inside its parent. Hold Alt while
 dragging to drag a copy.
 
@@ -637,6 +637,18 @@ stylesheet, and text arrives ready to type over.
 card lists the badge, title, price, feature list, primary button and note as
 previews in the page's own styles, with the page's other text styles and
 components in categories down the side.](media/insert.png)
+
+**Slide decks.** On a page that shows one slide at a time, the bar gains
+**Add slide**. A deck is recognised by what it does rather than by a
+framework's class names: a run of sibling elements of the same tag, with
+exactly one shown and the rest hidden. That covers decks written by hand,
+by a generator or by a framework, and an ordinary page never gets the
+button. **Add slide** writes an empty slide after the one on screen, with
+the same tag and the classes every slide shares (so a class like `active`
+is not copied), and a "New slide" heading at the level the current slide
+uses. The deck turns to it with the heading ready to type over, and Undo
+takes it away again. A deck's own script may only count the new slide after
+**Reload**.
 
 **The panel** docks to the left or the right and has three tabs:
 
@@ -844,6 +856,7 @@ src/overlay/    reviewing a built site, getting the comments back, and
   editorLinks.ts    links that open a file at a line in your own editor
   editDescribe.ts   Describe: changes for an AI tool, with each layer's code
   editAssets.ts     Insert: the page's own text styles and components, by category
+  editDeck.ts       slide decks: telling one apart, and Add slide
   editVariables.ts  the page's variables: the ◇ on fields and the Variables tab
   changeRequest.ts  a described change request as a note in the vault
   lineDiff.ts       the line diff behind Edit mode's Changes view
