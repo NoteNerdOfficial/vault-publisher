@@ -3381,13 +3381,30 @@ export const OVERLAY_SCRIPT = `(function () {
     var docY = root.scrollTop + y;
     var anchor = zoomAnchor(x, y);
     zoomLevel = level;
+    // Back at 100% nothing is shifted; zoomed, keepAnchor or the point
+    // below moves the shift with the zoom.
+    if (level === 1) {
+      shiftX = 0;
+      shiftY = 0;
+    } else {
+      clampShift();
+    }
+    var wasWide = anchor && !anchor.range ? anchor.el.getBoundingClientRect().width : 0;
     paintZoom();
+    // A box sized by the window (a fixed deck's slide at inset: 0) keeps
+    // its size through a zoom while its words grow, so where the point
+    // falls in it says nothing: zoom about the point instead.
+    if (anchor && wasWide && Math.abs(anchor.el.getBoundingClientRect().width - wasWide) < 1) anchor = null;
     if (anchor) {
       keepAnchor(anchor, x, y);
     } else {
       var r = level / was;
-      root.scrollLeft = docX * r - x;
-      root.scrollTop = docY * r - y;
+      if (rootScrolls(root, "x")) root.scrollLeft = docX * r - x;
+      else if (level !== 1) shiftX = x - (x - shiftX) * r;
+      if (rootScrolls(root, "y")) root.scrollTop = docY * r - y;
+      else if (level !== 1) shiftY = y - (y - shiftY) * r;
+      clampShift();
+      paintZoom();
     }
     try {
       if (level === 1) sessionStorage.removeItem(ZOOM_KEY);
@@ -3408,7 +3425,13 @@ export const OVERLAY_SCRIPT = `(function () {
   function paintZoom() {
     if (!zoomSheet) return;
     var css = "";
-    if (zoomLevel !== 1) css = "body > :not(#osp-overlay-host) { zoom: " + zoomLevel + " !important; }";
+    if (zoomLevel !== 1) {
+      css = "body > :not(#osp-overlay-host) { zoom: " + zoomLevel + " !important;";
+      // A length on a zoomed element is zoomed with it, so the shift, in
+      // screen pixels, is divided by the level.
+      if (shiftX || shiftY) css += " translate: " + shiftX / zoomLevel + "px " + shiftY / zoomLevel + "px !important;";
+      css += " }";
+    }
     if (zoomLevel > 1) css += " html, html * { scroll-snap-type: none !important; scroll-behavior: auto !important; }";
     if (pan && pan.moved) {
       css += " html, html * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }";
@@ -3435,6 +3458,40 @@ export const OVERLAY_SCRIPT = `(function () {
    */
   var panHeld = false;
   var pan = null;
+
+  /*
+   * A deck pinned to the window (position: fixed, slides at inset: 0) has
+   * nothing that scrolls once zoomed: zoom makes its words bigger inside a
+   * box that stays the window's size, and the rest spills past the edge
+   * where neither the page nor the deck can scroll to it. There the
+   * overlay moves the zoomed content itself, by a translate in screen
+   * pixels, kept within the window as zoomed: from 0 to -(level - 1) x
+   * its size. Only on an axis the root cannot scroll at all, so a long
+   * page at its end is not pushed on into nothing.
+   */
+  var shiftX = 0;
+  var shiftY = 0;
+
+  function clampShift() {
+    shiftX = Math.min(0, Math.max(-(zoomLevel - 1) * window.innerWidth, shiftX));
+    shiftY = Math.min(0, Math.max(-(zoomLevel - 1) * window.innerHeight, shiftY));
+  }
+
+  function rootScrolls(root, axis) {
+    return axis === "x" ? root.scrollWidth > root.clientWidth + 1 : root.scrollHeight > root.clientHeight + 1;
+  }
+
+  /* Moves the zoomed content by delta on axis; true if it moved. */
+  function shiftBy(axis, delta) {
+    if (zoomLevel <= 1) return false;
+    var before = axis === "x" ? shiftX : shiftY;
+    if (axis === "x") shiftX -= delta;
+    else shiftY -= delta;
+    clampShift();
+    if ((axis === "x" ? shiftX : shiftY) === before) return false;
+    paintZoom();
+    return true;
+  }
 
   function fromOverlay(event) {
     return !!(event.composedPath && event.composedPath().indexOf(host) !== -1);
@@ -3478,7 +3535,8 @@ export const OVERLAY_SCRIPT = `(function () {
         node[prop] = before + (node === document.body ? delta : delta / zoomLevel);
         if (node[prop] !== before) return;
       }
-      root[prop] = root[prop] + delta;
+      if (rootScrolls(root, axis)) root[prop] = root[prop] + delta;
+      else shiftBy(axis, delta);
     });
   }
 
