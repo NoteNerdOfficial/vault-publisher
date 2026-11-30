@@ -4091,6 +4091,20 @@ describe("a deck that is one file", () => {
     expect(stored()[0].view).toBe("#cover");
   });
 
+  it("does not count a slide library hidden among the slides as a page", () => {
+    // Unnamed slides are keyed by position among their siblings, so a
+    // library counted in would shift "1 of 2" to "1 of 3".
+    mountDeck(
+      `<section><p>The first slide.</p></section>` +
+        `<section style="display:none"><p>The second slide.</p></section>` +
+        `<section hidden data-slide-library><section><p>A layout.</p></section></section>`,
+    );
+    const shadow = run();
+    document.elementFromPoint = () => document.querySelector("#deck > section p");
+    leaveComment(shadow, { x: 40, y: 40 }, "Tighten this.");
+    expect(stored()[0].view).toBe("section:0/2");
+  });
+
   it("records the page that was showing, not the page the block sits on", () => {
     // A block the deck shows on every page -- a footer, a slide number --
     // belongs to the page the reviewer was looking at.

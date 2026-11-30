@@ -9,18 +9,24 @@
  * something interactive, something with a component-ish class, or a layer
  * that holds others and appears more than once.
  *
- * The list leads with what is used where the selection is, "In Plan card",
- * so the usual next thing is first. The rest sits in categories worked out
- * from what each thing is (Headings, Body, Small text; Buttons, Cards,
- * Lists & content, Forms, Navigation, Badges & media), then the plain
- * Basics that Insert has always had. Search covers all of it.
+ * The palette is a list and a stage. The list names everything once, in
+ * categories worked out from what each thing is (Slides; Headings, Body,
+ * Small text; Buttons, Cards, Lists & content, Forms, Navigation, Badges &
+ * media; then the plain Basics Insert has always had), and search covers
+ * all of it. The stage shows the one in focus at Fit or 100%, big enough
+ * to tell a plan card from a featured one, and opens on what is used where
+ * the selection is, so the usual next thing is up first.
  *
- * A click adds one by the selection: a component beside its own kind when
- * the selection is inside one. A drag places it where it is let go, with
- * the drop line moving layers already shows. A text style or component is
- * a copy of the page's own element, the same edit Alt-drag makes, so it
- * keeps the page's classes and follows the page's stylesheet; a basic is
- * today's insert.
+ * The stage's button adds one by the selection: a component beside its own
+ * kind when the selection is inside one. A drag, from the row or the stage,
+ * places it where it is let go, with the drop line moving layers already
+ * shows. A text style or component is a copy of the page's own element,
+ * the same edit Alt-drag makes, so it keeps the page's classes and follows
+ * the page's stylesheet; a basic is today's insert. A slide is added after
+ * the slide on screen, or replaces that slide's layout, by button only.
+ *
+ * Whatever is added, the palette closes after it, so the change is in view
+ * and selected; Insert opens it again on the same thing.
  *
  * Raw string, like the other chunks: no backtick, and no dollar sign
  * followed by a brace.
@@ -29,8 +35,6 @@ export const EDIT_ASSETS = String.raw`
   /* --- the Insert palette ---------------------------------------------- */
 
   var assetsOpen = false;
-  /* The category shown: "here", one of ASSET_CATS's ids, or "basics". */
-  var assetCat = "here";
   var assetQuery = "";
   /* What the palette was last drawn for, so a refresh redraws only on a change. */
   var assetSig = "";
@@ -133,6 +137,8 @@ export const EDIT_ASSETS = String.raw`
     for (var i = 0; i < limit; i++) {
       var n = all[i];
       if (n.namespaceURI !== "http://www.w3.org/1999/xhtml" || NOT_ASSET[n.tagName] || RAW[n.tagName] || ours(n) || stampOf(n) === null || whyNot(n)) continue;
+      // The slide library's layouts are offered as slides, not taken apart.
+      if (n.closest("[data-slide-library]")) continue;
       var key = assetKeyOf(n);
       counts[key] = (counts[key] || 0) + 1;
       var fam = assetFamily(n);
@@ -166,6 +172,19 @@ export const EDIT_ASSETS = String.raw`
       it.cat = assetCatOf(it);
       out.push(it);
     });
+    // Two components called the same, a plan card and a featured one, are
+    // told apart by the classes the second adds: "Plan card, featured".
+    var named = {};
+    out.forEach(function (it) {
+      if (it.kind === "comp") (named[it.name] = named[it.name] || []).push(it);
+    });
+    Object.keys(named).forEach(function (name) {
+      if (named[name].length < 2) return;
+      named[name].forEach(function (it) {
+        var extra = it.cls.split(" ").slice(1).join(" ").replace(/[-_]+/g, " ");
+        if (extra) it.name = name + ", " + extra;
+      });
+    });
     var basics = MORE.map(function (kind) {
       return { kind: "basic", key: "basic-" + kind, insert: kind, name: INSERTS[kind].label, note: lookNote(kind), cat: "basics" };
     });
@@ -173,15 +192,27 @@ export const EDIT_ASSETS = String.raw`
   }
 
   /*
-   * A deck's slides, as layouts to add another of: a blank slide, then one
-   * entry per arrangement the deck already uses. Slides are alike when
-   * their layers are the same kinds in the same order, so six slides that
-   * are titles, headings and heading-and-list read as those three. The
-   * slide on screen stands for its own arrangement, then the first of the
-   * rest. Hidden slides are what this is for, so nothing here is skipped
-   * for being hidden, as the rest of the list is.
+   * A deck's slides, as layouts to add another of: a blank slide, then the
+   * layouts of the page's slide library, then one entry per layout the deck
+   * already uses that the library does not.
+   *
+   * A layout is named and grouped by the label the deck gives it, its
+   * data-layout (or data-template, data-slide-layout), so every "Title"
+   * slide is one entry called Title however its words are arranged. A slide
+   * with no label falls back to the shape of its layers, the same kinds in
+   * the same order, so six unlabelled slides that are titles, headings and
+   * heading-and-list read as those three.
+   *
+   * The library is a hidden element marked data-slide-library whose
+   * children are one example of each layout. It comes first because the
+   * author put it there on purpose, and its example stands for its layout
+   * even where a slide of the deck has the same label. After it, the slide
+   * on screen stands for its own layout, then the first of the rest. Hidden
+   * slides are what this is for, so nothing here is skipped for being
+   * hidden, as the rest of the list is.
    */
   var SLIDE_PART = { H1: "Heading", H2: "Heading", H3: "Heading", H4: "Heading", H5: "Heading", H6: "Heading", P: "Text", UL: "List", OL: "List", DL: "List", IMG: "Image", FIGURE: "Image", PICTURE: "Image", TABLE: "Table", BLOCKQUOTE: "Quote", PRE: "Code" };
+  var SLIDE_LAYOUT_ATTRS = ["data-layout", "data-template", "data-slide-layout"];
 
   function slideParts(n) {
     var parts = [];
@@ -194,27 +225,72 @@ export const EDIT_ASSETS = String.raw`
     return parts;
   }
 
+  /* The deck's own name for a slide's layout, or "". */
+  function slideLabel(n) {
+    for (var i = 0; i < SLIDE_LAYOUT_ATTRS.length; i++) {
+      var value = String(n.getAttribute(SLIDE_LAYOUT_ATTRS[i]) || "").trim();
+      if (value) return value;
+    }
+    return "";
+  }
+
+  /* "two-column" as "Two column"; "Title" stays as written. */
+  function layoutName(label) {
+    return label.replace(/[-_]+/g, " ").replace(/\s+/g, " ").replace(/^./, function (c) {
+      return c.toUpperCase();
+    });
+  }
+
+  /* The layouts in the page's slide libraries, in the page's order. */
+  function libraryLayouts() {
+    var out = [];
+    var libs = document.querySelectorAll("[data-slide-library]");
+    for (var i = 0; i < libs.length; i++) {
+      if (ours(libs[i])) continue;
+      for (var j = 0; j < libs[i].children.length; j++) {
+        var k = libs[i].children[j];
+        if (!RAW[k.tagName] && !ours(k)) out.push(k);
+      }
+    }
+    return out;
+  }
+
   function deckLayouts() {
     var deck = typeof currentDeck === "function" ? currentDeck(true) : null;
     if (!deck || stampOf(deck.shown) === null) return [];
     var out = [{ kind: "slide", key: "slide-blank", blank: true, name: "Blank slide", note: "a heading to type", cat: "slides", count: 0 }];
     var bySig = {};
-    var order = [deck.shown].concat(deck.members.filter(function (m) {
-      return m !== deck.shown;
-    }));
-    order.forEach(function (m) {
+    var add = function (m, fromLibrary) {
       if (stampOf(m) === null || whyNot(m)) return;
-      var parts = slideParts(m);
-      var sig = parts.join(" + ") || "Empty";
-      if (bySig[sig]) {
-        bySig[sig].count++;
-        return;
+      var tag = slideLabel(m);
+      var sig = tag ? "layout:" + tag.toLowerCase() : slideParts(m).join(" + ") || "Empty";
+      var it = bySig[sig];
+      if (!it) {
+        var first = m.querySelector("h1, h2, h3, h4, h5, h6, p, li");
+        it = bySig[sig] = {
+          kind: "slide", key: "slide-" + sig, el: m, name: tag ? layoutName(tag) : sig,
+          text: first ? clip(first.textContent, 22) : "", count: 0, cat: "slides", deck: deck, library: fromLibrary,
+        };
+        out.push(it);
       }
-      var first = m.querySelector("h1, h2, h3, h4, h5, h6, p, li");
-      bySig[sig] = { kind: "slide", key: "slide-" + sig, el: m, name: sig, text: first ? clip(first.textContent, 22) : "", count: 1, cat: "slides", deck: deck };
-      out.push(bySig[sig]);
+      if (!fromLibrary) it.count++;
+    };
+    libraryLayouts().forEach(function (m) {
+      add(m, true);
+    });
+    [deck.shown].concat(deck.members.filter(function (m) {
+      return m !== deck.shown;
+    })).forEach(function (m) {
+      add(m, false);
     });
     return out;
+  }
+
+  /* The card's small print: how many of it the deck has, and where it is from. */
+  function slideNote(it) {
+    if (it.blank) return it.note;
+    if (!it.library) return "×" + it.count;
+    return it.count ? "library · ×" + it.count : "library";
   }
 
   /*
@@ -257,7 +333,7 @@ export const EDIT_ASSETS = String.raw`
   function assetWhat(it) {
     if (it.kind === "slide") return it.blank ? "a blank slide" : "a slide like “" + (it.text || it.name) + "”";
     if (it.kind === "style") return "text like “" + it.text + "”";
-    if (it.kind === "comp") return "a " + it.name.toLowerCase() + (it.text ? " like “" + it.text + "”" : "");
+    if (it.kind === "comp") return "a " + it.name.toLowerCase().replace(/, (.*)$/, " ($1)") + (it.text ? " like “" + it.text + "”" : "");
     return "a" + (/^[aeiou]/.test(INSERTS[it.insert].what) ? "n " : " ") + INSERTS[it.insert].what;
   }
 
@@ -400,7 +476,6 @@ export const EDIT_ASSETS = String.raw`
     assetsOpen = true;
     assetQuery = "";
     assetList = pageAssets();
-    assetCat = assetHere(assetList) ? "here" : "";
     assetSig = "";
     refresh();
     var search = ui.assets && ui.assets.querySelector(".ed-as-search");
@@ -426,11 +501,28 @@ export const EDIT_ASSETS = String.raw`
       if (ui.assets) ui.assets.hidden = true;
       return;
     }
-    var sig = [selected ? label(selected) + ":" + stampOf(selected) : "", assetCat, log.length, unavailable || stale ? 1 : 0].join("|");
+    var sig = [selected ? label(selected) + ":" + stampOf(selected) : "", slideOnScreen(), log.length, unavailable || stale ? 1 : 0].join("|");
     if (sig === assetSig && ui.assets && !ui.assets.hidden) return;
     assetSig = sig;
     renderAssets();
   }
+
+  /*
+   * The palette is a list and a stage. The list names everything the page
+   * is made of, grouped by what it is; the stage shows the one in focus
+   * large enough to tell it from its neighbours, at Fit or at 100%, with
+   * what to do with it underneath. Hover or the arrow keys move the focus;
+   * a click on a row keeps it there. A component, text style or basic is
+   * dragged onto the page from its row or from the stage, or added by the
+   * selection with the stage's button. A slide is added after the slide on
+   * screen, or given to it as its layout, with the stage's two buttons: its
+   * place is in the deck's order, so it is never dragged.
+   *
+   * Each thing is listed once. The bar's Add slide is the blank slide, so
+   * the list has no blank slide of its own.
+   */
+  var assetFocus = "";
+  var assetZoom = "fit";
 
   function renderAssets() {
     if (!ui.assets) {
@@ -442,6 +534,13 @@ export const EDIT_ASSETS = String.raw`
         if (event.key === "Escape") {
           event.preventDefault();
           closeAssets();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          moveAssetFocus(event.key === "ArrowDown" ? 1 : -1);
+        } else if (event.key === "Enter" && event.target && event.target.classList && event.target.classList.contains("ed-as-search")) {
+          event.preventDefault();
+          var it = focusedAsset();
+          if (it) useAsset(it, "add");
         }
       });
       host.wrap.appendChild(ui.assets);
@@ -451,92 +550,206 @@ export const EDIT_ASSETS = String.raw`
     var hadFocus = keep && box.getRootNode && box.getRootNode().activeElement === keep;
     box.textContent = "";
     box.hidden = false;
-    assetList = pageAssets();
-    var here = assetHere(assetList);
-    var inHere = here ? assetsIn(here, assetList) : [];
-    if (assetCat === "here" && !inHere.length) assetCat = "";
-    var counts = {};
-    assetList.forEach(function (it) {
-      counts[it.cat] = (counts[it.cat] || 0) + 1;
+    assetList = pageAssets().filter(function (it) {
+      return !it.blank;
     });
-    if (!assetCat || (assetCat !== "here" && !counts[assetCat])) {
-      assetCat = "basics";
-      for (var g = 0; g < ASSET_CATS.length && assetCat === "basics"; g++) {
-        for (var c = 0; c < ASSET_CATS[g][1].length; c++) {
-          if (counts[ASSET_CATS[g][1][c][0]]) {
-            assetCat = ASSET_CATS[g][1][c][0];
-            break;
-          }
-        }
-      }
+    if (!assetList.some(function (it) { return it.key === assetFocus; })) {
+      var here = assetHere(assetList);
+      var inHere = here ? assetsIn(here, assetList) : [];
+      var first = inHere[0] || shownAssets()[0];
+      assetFocus = first ? first.key : "";
     }
 
-    var nav = el("div", "ed-as-nav");
+    var side = el("div", "ed-as-side");
     var find = node("label", "ed-as-find", icon("search", 13));
     var search = el("input", "ed-as-search");
     search.type = "search";
-    var findable = assetList.filter(function (it) {
-      return it.kind !== "basic";
-    }).length;
-    search.placeholder = "Search " + findable + " on this page";
-    search.setAttribute("aria-label", "Search this page's text styles and components");
+    search.placeholder = "Search " + assetList.length + " on this page";
+    search.setAttribute("aria-label", "Search this page's slides, text styles and components");
     search.value = assetQuery;
     search.addEventListener("input", function () {
       assetQuery = search.value;
-      fill();
-      markNav();
+      var shown = shownAssets();
+      if (shown.length && !shown.some(function (it) { return it.key === assetFocus; })) assetFocus = shown[0].key;
+      fillList();
+      drawStage();
     });
     find.appendChild(search);
-    nav.appendChild(find);
-    var navButtons = [];
-    var CAT_ICON = { slides: "slide", here: "here", headings: "heading", body: "text", small: "text", buttons: "button", cards: "card", lists: "list", forms: "input", nav: "link", badges: "badge", basics: "plus" };
-    function navItem(id, words, n, cls) {
-      var b = node("button", "ed-as-cat" + (cls ? " " + cls : ""), icon(CAT_ICON[id] || "rect", 14));
-      b.type = "button";
-      b.setAttribute("data-cat", id);
-      b.title = words;
-      b.appendChild(el("span", null, words));
-      b.appendChild(el("small", null, String(n)));
-      b.addEventListener("click", function (event) {
-        event.stopPropagation();
-        assetCat = id;
-        assetQuery = "";
-        search.value = "";
-        fill();
-        markNav();
-      });
-      navButtons.push(b);
-      nav.appendChild(b);
+    side.appendChild(find);
+    var list = el("div", "ed-as-list");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "On this page");
+    side.appendChild(list);
+    box.appendChild(side);
+
+    var stage = el("div", "ed-as-stage");
+    box.appendChild(stage);
+    ui.assetList = list;
+    ui.assetStage = stage;
+    fillList();
+    drawStage();
+    if (hadFocus) {
+      search.focus();
+      try {
+        search.setSelectionRange(search.value.length, search.value.length);
+      } catch (e) {}
     }
-    if (inHere.length) {
-      navItem("here", "In " + here.name, inHere.length, "ed-as-here");
-      nav.appendChild(el("div", "ed-as-rule"));
-    }
+    placeBar();
+  }
+
+  /* What the search leaves, in the list's order. */
+  function shownAssets() {
+    var q = assetQuery.trim().toLowerCase();
+    var out = [];
     ASSET_CATS.forEach(function (group) {
-      var shown = group[1].filter(function (c) {
-        return counts[c[0]];
-      });
-      if (!shown.length) return;
-      if (group[0]) nav.appendChild(el("div", "ed-as-group", group[0]));
-      else nav.appendChild(el("div", "ed-as-rule ed-as-rule-low"));
-      shown.forEach(function (c) {
-        navItem(c[0], c[1], counts[c[0]]);
+      group[1].forEach(function (c) {
+        assetList.forEach(function (it) {
+          if (it.cat !== c[0]) return;
+          if (q && ((it.name || "") + " " + (it.text || "") + " " + it.key + " " + ASSET_NAMES[it.cat]).toLowerCase().indexOf(q) < 0) return;
+          out.push(it);
+        });
       });
     });
-    function markNav() {
-      navButtons.forEach(function (b) {
-        b.toggleAttribute("data-on", !assetQuery && b.getAttribute("data-cat") === assetCat);
-      });
-    }
-    markNav();
-    box.appendChild(nav);
+    return out;
+  }
 
-    var main = el("div", "ed-as-main");
+  function focusedAsset() {
+    for (var i = 0; i < assetList.length; i++) if (assetList[i].key === assetFocus) return assetList[i];
+    return null;
+  }
+
+  function focusAsset(it) {
+    if (!it || it.key === assetFocus) return;
+    assetFocus = it.key;
+    markList();
+    drawStage();
+  }
+
+  function moveAssetFocus(step) {
+    var shown = shownAssets();
+    var at = -1;
+    for (var i = 0; i < shown.length; i++) if (shown[i].key === assetFocus) at = i;
+    var to = shown[Math.max(0, Math.min(shown.length - 1, at + step))];
+    focusAsset(to);
+    var row = ui.assetList && to && ui.assetList.querySelector('[data-key="' + cssEscape(to.key) + '"]');
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+  }
+
+  function cssEscape(s) {
+    return String(s).replace(/["\\]/g, "\\$&");
+  }
+
+  /* The list: one row per thing, under what kind of thing it is. */
+  function fillList() {
+    var list = ui.assetList;
+    list.textContent = "";
+    var shown = shownAssets();
+    if (!shown.length) {
+      list.appendChild(el("div", "ed-as-empty", "Nothing matches. Try a tag or class, like h2 or card."));
+      return;
+    }
+    var cat = "";
+    shown.forEach(function (it) {
+      if (it.cat !== cat) {
+        cat = it.cat;
+        list.appendChild(el("div", "ed-as-group", ASSET_NAMES[cat]));
+      }
+      var row = el("button", "ed-as-item");
+      row.type = "button";
+      row.setAttribute("role", "option");
+      row.setAttribute("data-key", it.key);
+      var sw = el("span", "ed-as-sw");
+      if (it.kind === "style") {
+        // Words this small can't be read: the style's face and colour on
+        // the page's own ground say more.
+        var cs = window.getComputedStyle(it.el);
+        var aa = el("span", "ed-as-aa", "Aa");
+        aa.style.fontFamily = cs.fontFamily;
+        aa.style.fontWeight = cs.fontWeight;
+        aa.style.fontStyle = cs.fontStyle;
+        aa.style.color = cs.color;
+        sw.style.background = stageBackground(it);
+        sw.appendChild(aa);
+      } else sw.appendChild(previewOf(it, 40, 26));
+      row.appendChild(sw);
+      row.appendChild(el("span", "ed-as-name", it.kind === "style" ? "“" + it.text + "”" : it.name));
+      var count = it.kind === "basic" ? "" : it.kind === "slide" ? slideNote(it) : "×" + it.count;
+      if (count) row.appendChild(el("small", null, count));
+      row.title = it.kind === "slide"
+        ? "Show this layout; add it or give it to the slide on screen from below"
+        : "Show it; drag it onto the page, or double-click to add it by the selection";
+      row.addEventListener("pointerenter", function () {
+        focusAsset(it);
+      });
+      row.addEventListener("focus", function () {
+        focusAsset(it);
+      });
+      row.addEventListener("click", function (event) {
+        event.stopPropagation();
+        if (row.hasAttribute("data-dragged")) {
+          row.removeAttribute("data-dragged");
+          return;
+        }
+        focusAsset(it);
+      });
+      row.addEventListener("dblclick", function (event) {
+        event.stopPropagation();
+        useAsset(it, "add");
+      });
+      if (it.kind !== "slide") {
+        row.addEventListener("pointerdown", function (event) {
+          startAssetDrag(event, it, row);
+        });
+      }
+      list.appendChild(row);
+    });
+    markList();
+  }
+
+  function markList() {
+    if (!ui.assetList) return;
+    Array.prototype.forEach.call(ui.assetList.querySelectorAll(".ed-as-item"), function (row) {
+      var on = row.getAttribute("data-key") === assetFocus;
+      row.toggleAttribute("data-on", on);
+      row.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+
+  /* The slide on screen, by number: what Add after and Replace act on. */
+  function slideOnScreen() {
+    var deck = typeof currentDeck === "function" ? currentDeck(false) : null;
+    return deck ? deck.members.indexOf(deck.shown) + 1 : 0;
+  }
+
+  /* The stage: the thing in focus, what it is, and what can be done with it. */
+  function drawStage() {
+    var stage = ui.assetStage;
+    if (!stage) return;
+    stage.textContent = "";
+    var it = focusedAsset();
     var head = el("div", "ed-as-head");
-    var title = el("b", "ed-as-title");
-    var note = el("span", "ed-as-note");
-    head.appendChild(title);
-    head.appendChild(note);
+    head.appendChild(el("b", "ed-as-title", it ? it.name || "Text like “" + it.text + "”" : "Insert"));
+    if (it && it.kind !== "basic") head.appendChild(el("code", "ed-as-key", it.kind === "slide" ? label(it.el) : it.key));
+    head.appendChild(el("span", "ed-as-spacer"));
+    var canvas = el("div", "ed-as-canvas");
+    var zoomed = null;
+    if (it && it.kind !== "basic") {
+      var seg = el("div", "ed-as-zoom");
+      [["fit", "Fit"], ["full", "100%"]].forEach(function (z) {
+        var b = el("button", null, z[1]);
+        b.type = "button";
+        b.toggleAttribute("data-on", assetZoom === z[0]);
+        b.title = z[0] === "fit" ? "Fit it in the stage" : "At its size on the page";
+        b.addEventListener("click", function (event) {
+          event.stopPropagation();
+          assetZoom = z[0];
+          drawStage();
+        });
+        if (z[0] === "fit") zoomed = b;
+        seg.appendChild(b);
+      });
+      head.appendChild(seg);
+    }
     var close = el("button", "ed-as-close");
     close.type = "button";
     close.title = "Close (Esc)";
@@ -547,103 +760,85 @@ export const EDIT_ASSETS = String.raw`
       closeAssets();
     });
     head.appendChild(close);
-    main.appendChild(head);
-    var body = el("div", "ed-as-body");
-    main.appendChild(body);
-    box.appendChild(main);
+    stage.appendChild(head);
+    stage.appendChild(canvas);
+    var foot = el("div", "ed-as-foot");
+    stage.appendChild(foot);
+    if (!it) {
+      canvas.appendChild(el("span", "ed-as-note", "Nothing on this page to insert yet."));
+      return;
+    }
 
-    function fill() {
-      body.textContent = "";
-      body.scrollTop = 0;
-      if (assetQuery.trim()) {
-        var q = assetQuery.trim().toLowerCase();
-        var hits = assetList.filter(function (it) {
-          return ((it.name || "") + " " + (it.text || "") + " " + it.key + " " + ASSET_NAMES[it.cat]).toLowerCase().indexOf(q) >= 0;
-        });
-        title.textContent = hits.length ? hits.length + " on this page" : "Nothing matches";
-        note.textContent = hits.length ? "" : "Try a tag or class, like h2 or card.";
-        ASSET_CATS.forEach(function (group) {
-          group[1].forEach(function (c) {
-            var list = hits.filter(function (it) {
-              return it.cat === c[0];
-            });
-            if (!list.length) return;
-            body.appendChild(el("div", "ed-as-sub", c[1]));
-            body.appendChild(tiles(list, false));
-          });
-        });
-        return;
-      }
-      if (assetCat === "here") {
-        title.textContent = "In " + here.name;
-        note.textContent = "what it already uses, in order";
-        body.appendChild(tiles(inHere, false));
-        return;
-      }
-      var list = assetList.filter(function (it) {
-        return it.cat === assetCat;
+    canvas.style.background = it.kind === "basic" ? "" : stageBackground(it);
+    if (it.kind === "basic") {
+      var big = el("div", "ed-as-pv ed-as-basic");
+      big.innerHTML = icon(INSERTS[it.insert].icon, 28);
+      big.appendChild(el("span", null, it.note));
+      canvas.appendChild(big);
+    } else {
+      // Measured once the stage is laid out, so Fit knows its room.
+      var w = canvas.clientWidth || 560;
+      var h = canvas.clientHeight || 240;
+      var pv = previewOf(it, assetZoom === "full" ? 100000 : w - 24, assetZoom === "full" ? 100000 : h - 24);
+      pv.classList.add("ed-as-big");
+      canvas.appendChild(pv);
+      var shown = pv.firstChild && parseFloat(pv.firstChild.style.zoom || "1");
+      if (zoomed && shown && shown < 0.995) zoomed.textContent = "Fit · " + Math.round(shown * 100) + "%";
+    }
+    if (it.kind !== "slide") {
+      canvas.title = "Drag onto the page";
+      canvas.classList.add("ed-as-grab");
+      canvas.addEventListener("pointerdown", function (event) {
+        startAssetDrag(event, it, canvas);
       });
-      title.textContent = ASSET_NAMES[assetCat];
-      note.textContent = assetCat === "basics"
-        ? "plain, in this page's classes where it has them"
-        : assetCat === "slides"
-        ? "click one to add it after the slide on screen"
-        : "from this page";
-      body.appendChild(tiles(list, assetCat === "headings" || assetCat === "body" || assetCat === "small"));
     }
-    fill();
-    if (hadFocus) {
-      search.focus();
-      try {
-        search.setSelectionRange(search.value.length, search.value.length);
-      } catch (e) {}
+
+    var note = el("span", "ed-as-note");
+    foot.appendChild(note);
+    if (it.kind === "slide") {
+      var n = slideOnScreen();
+      note.textContent = "Replace keeps every word.";
+      var add = el("button", "ed-as-do ed-as-primary", "Add after slide " + n);
+      add.type = "button";
+      add.addEventListener("click", function (event) {
+        event.stopPropagation();
+        useAsset(it, "add");
+      });
+      var swap = el("button", "ed-as-do", "Replace slide " + n);
+      swap.type = "button";
+      swap.title = "Give slide " + n + " this layout. Its words move into the layout's places; any with no place go at the end.";
+      swap.addEventListener("click", function (event) {
+        event.stopPropagation();
+        useAsset(it, "replace");
+      });
+      foot.appendChild(add);
+      foot.appendChild(swap);
+    } else {
+      note.textContent = "Or drag it onto the page.";
+      var where = it.kind === "basic" ? null : assetWhere(it);
+      var go = el("button", "ed-as-do ed-as-primary", where ? "Add " + spotWords(where) : "Add by the selection");
+      go.type = "button";
+      go.addEventListener("click", function (event) {
+        event.stopPropagation();
+        useAsset(it, "add");
+      });
+      foot.appendChild(go);
     }
-    placeBar();
   }
 
-  /* A grid of cards, or for text styles a column of samples. */
-  function tiles(list, rows) {
-    var wrap = el("div", rows ? "ed-as-rows" : "ed-as-grid");
-    list.forEach(function (it) {
-      var t = el("button", rows ? "ed-as-row" : "ed-as-card");
-      t.type = "button";
-      t.setAttribute("data-key", it.key);
-      if (rows) {
-        var sample = previewOf(it, 300, 30);
-        sample.classList.add("ed-as-sample");
-        t.appendChild(sample);
-        var meta = el("span", "ed-as-meta");
-        meta.appendChild(el("code", null, it.key));
-        meta.appendChild(el("span", null, Math.round(it.size) + "px · " + it.weight + " · ×" + it.count));
-        t.appendChild(meta);
-      } else {
-        t.appendChild(previewOf(it, 128, 66));
-        var cap = el("span", "ed-as-cap");
-        cap.appendChild(el("span", "ed-as-name", it.kind === "style" ? "like “" + it.text + "”" : it.name));
-        cap.appendChild(el("small", null, it.kind === "style" ? it.key : it.kind === "basic" || (it.kind === "slide" && it.blank) ? it.note : "×" + it.count));
-        t.appendChild(cap);
-      }
-      if (it.kind === "slide") {
-        // A slide goes in the deck's order, after the one on screen: there
-        // is nowhere on the page to drop one, so it is a click, not a drag.
-        t.title = (it.blank ? "A blank slide" : "A slide like this one, words and all") + ": click to add it after the slide on screen";
-      } else {
-        t.title = (it.kind === "basic" ? it.name : it.key) + ": click to add it by the selection, or drag it onto the page";
-        t.addEventListener("pointerdown", function (event) {
-          startAssetDrag(event, it, t);
-        });
-      }
-      t.addEventListener("click", function (event) {
-        event.stopPropagation();
-        if (t.hasAttribute("data-dragged")) {
-          t.removeAttribute("data-dragged");
-          return;
-        }
-        addAsset(it, null);
-      });
-      wrap.appendChild(t);
-    });
-    return wrap;
+  /* What the thing sits on in the page, so it shows on its own background. */
+  function stageBackground(it) {
+    if (it.kind === "slide") return "";
+    for (var n = it.el.parentElement; n; n = n.parentElement) {
+      var bg = window.getComputedStyle(n).backgroundColor;
+      if (bg && bg !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(bg)) return bg;
+    }
+    return "#ffffff";
+  }
+
+  function useAsset(it, how) {
+    if (it.kind === "slide") return how === "replace" ? replaceSlide(it.el) : addSlide(it.el);
+    addAsset(it, null);
   }
 
   /* Above the bar, like Describe's stack; below it when the bar is at the top. */
@@ -681,10 +876,21 @@ export const EDIT_ASSETS = String.raw`
     return null;
   }
 
+  /* Where a click adds it: beside its own kind when the selection is in one, else by the selection. */
+  function assetWhere(it) {
+    var by = it.kind === "comp" && selected ? besideKind(selected, it.key) : null;
+    var where = by ? { target: by, place: "after", parent: elementOf(by.parentElement) } : selectionSpot();
+    if (!where || !where.target) where = { target: it.el, place: "after", parent: elementOf(it.el.parentElement) };
+    return where;
+  }
+
   function addAsset(it, at) {
     if (busy || unavailable || stale) return;
     if (editing) commitText();
-    if (it.kind === "basic") return insert(it.insert, null, at || null);
+    if (it.kind === "basic") {
+      closeAssets();
+      return insert(it.insert, null, at || null);
+    }
     if (it.kind === "slide") return addSlide(it.blank ? null : it.el);
     if (!it.el.isConnected) {
       message = "That one is no longer on the page.";
@@ -692,16 +898,14 @@ export const EDIT_ASSETS = String.raw`
       refresh();
       return;
     }
-    var where = at;
-    if (!where) {
-      var by = it.kind === "comp" && selected ? besideKind(selected, it.key) : null;
-      where = by ? { target: by, place: "after", parent: elementOf(by.parentElement) } : selectionSpot();
-    }
-    if (!where.target) where = { target: it.el, place: "after", parent: elementOf(it.el.parentElement) };
+    var where = at || assetWhere(it);
     var said = spotWords(where);
     copyTo(it.el, where.target, where.place, function (copy) {
+      // Out of the way, so what was added can be seen; Insert brings it back.
+      closeAssets();
       selectMany([copy]);
-      message = "Added " + assetWhat(it) + " " + said + "." + (it.kind === "style" ? " Type to replace its words." : "");
+      if (copy.scrollIntoView) copy.scrollIntoView({ block: "nearest", inline: "nearest" });
+      message = "Added " + assetWhat(it) + " " + said + "." + (it.kind === "style" ? " Type to replace its words." : " Undo with " + UNDO_KEY + ".");
       if (it.kind === "style" && retypable(copy)) startText();
       refresh();
     }, function () {

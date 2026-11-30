@@ -1273,21 +1273,46 @@ describe("the edit mode", () => {
       expect(document.querySelectorAll("p")[2].isContentEditable || document.querySelectorAll("p")[2].getAttribute("contenteditable")).toBeTruthy();
     });
 
+    /* Insert's list and stage. */
+    function rows(): string[] {
+      return Array.from(shadow().querySelectorAll(".ed-as-list .ed-as-item")).map((b) => b.getAttribute("data-key")!);
+    }
+    function groups(): string[] {
+      return Array.from(shadow().querySelectorAll(".ed-as-list .ed-as-group")).map((g) => g.textContent!);
+    }
+    function row(key: string): HTMLElement {
+      const found = shadow().querySelector<HTMLElement>(`.ed-as-item[data-key="${key}"]`);
+      if (!found) throw new Error("no row " + key);
+      return found;
+    }
+    function focusRow(key: string): void {
+      row(key).dispatchEvent(new PointerEvent("pointerenter"));
+    }
+    function stageButton(words: string): HTMLElement {
+      const found = Array.from(shadow().querySelectorAll<HTMLElement>(".ed-as-stage .ed-as-do")).find((b) => b.textContent!.includes(words));
+      if (!found) throw new Error("no stage button " + words);
+      return found;
+    }
+    function insertOpen(): boolean {
+      return !shadow().querySelector(".ed-assets")!.hasAttribute("hidden");
+    }
+
     it("adds a button in the page's own classes from Insert's basics", async () => {
       page("", '<main data-osp-src="100"><button data-osp-src="110" class="btn">a</button><button data-osp-src="140" class="btn btn-primary">b</button></main>');
       boot();
       enter();
       click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
-      click(shadow().querySelector('.ed-as-cat[data-cat="basics"]'));
-      const item = Array.from(shadow().querySelectorAll(".ed-as-card")).find((x) => x.querySelector(".ed-as-name")?.textContent === "Button")!;
-      expect(item.textContent).toContain("like \u201cb\u201d");
+      focusRow("basic-button");
+      expect(shadow().querySelector(".ed-as-title")!.textContent).toBe("Button");
+      expect(shadow().querySelector(".ed-as-basic")!.textContent).toContain("like \u201cb\u201d");
       answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 200, end: 200, length: 60 }], created: 200 } });
-      click(item);
+      click(stageButton("Add"));
       await settle();
       expect(calls[0].body).toMatchObject({ op: "insert", at: null, place: "inside", kind: "button", like: { cls: "btn btn-primary" } });
       const made = document.querySelectorAll("button")[2];
       expect(made.className).toBe("btn btn-primary");
       expect(made.getAttribute("type")).toBe("button");
+      expect(insertOpen()).toBe(false);
     });
 
     const PLANS =
@@ -1297,53 +1322,58 @@ describe("the edit mode", () => {
       '<p class="lede" data-osp-src="300">Start free.</p>' +
       "</main>";
 
-    function cats(): string[] {
-      return Array.from(shadow().querySelectorAll(".ed-as-cat")).map((b) => b.getAttribute("data-cat")!);
-    }
-    function cards(): string[] {
-      return Array.from(shadow().querySelectorAll(".ed-as-body [data-key]")).map((b) => b.getAttribute("data-key")!);
-    }
-
-    it("opens Insert on what the selection's card already uses, then the page's categories", () => {
+    it("lists everything once by kind, and opens the stage on what the selection's card uses", () => {
       page("", PLANS);
       open(document.querySelectorAll("h2")[1]);
       click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
-      expect(shadow().querySelector(".ed-assets")!.hasAttribute("hidden")).toBe(false);
-      const here = shadow().querySelector('.ed-as-cat[data-cat="here"]')!;
-      expect(here.textContent).toContain("In Plan card");
-      expect(here.hasAttribute("data-on")).toBe(true);
-      expect(cards()).toEqual(["h2.title", "p.price", "button.btn"]);
-      expect(cats()).toEqual(["here", "headings", "body", "buttons", "cards", "basics"]);
-      click(shadow().querySelector('.ed-as-cat[data-cat="cards"]'));
-      expect(cards()).toEqual(["div.plan"]);
-      expect(shadow().querySelector(".ed-as-card .ed-as-name")!.textContent).toBe("Plan card");
-      expect(shadow().querySelector(".ed-as-card small")!.textContent).toBe("\u00d72");
+      expect(insertOpen()).toBe(true);
+      expect(groups()).toEqual(["Headings", "Body", "Buttons", "Cards", "Basics"]);
+      expect(rows().slice(0, 5)).toEqual(["h2.title", "p.price", "p.lede", "button.btn", "div.plan"]);
+      expect(new Set(rows()).size).toBe(rows().length);
+      // The selection is in a plan card: its first part is on the stage.
+      expect(row("h2.title").hasAttribute("data-on")).toBe(true);
+      expect(shadow().querySelector(".ed-as-title")!.textContent).toBe("Text like \u201cStarter\u201d");
+      expect(shadow().querySelector(".ed-as-stage .ed-as-pv")).not.toBeNull();
+      // Pointing at another row puts it on the stage.
+      focusRow("div.plan");
+      expect(shadow().querySelector(".ed-as-title")!.textContent).toBe("Plan card");
+      expect(row("div.plan").querySelector("small")!.textContent).toBe("\u00d72");
+      expect(row("h2.title").hasAttribute("data-on")).toBe(false);
+      // And the arrow keys move along the list.
+      shadow().querySelector(".ed-as-search")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true }));
+      expect(row("button.btn").hasAttribute("data-on")).toBe(true);
     });
 
-    it("adds a card beside its own kind, as a copy of the page's", async () => {
+    it("adds a card beside its own kind, then gets out of the way and shows it selected", async () => {
       page("", PLANS);
       open(document.querySelectorAll("h2")[1]);
       click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
-      click(shadow().querySelector('.ed-as-cat[data-cat="cards"]'));
+      focusRow("div.plan");
+      expect(stageButton("Add").textContent).toBe("Add after div.plan, in main");
       answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 280, end: 280, length: 90 }], relocated: [[110, 280], [120, 290], [140, 310], [160, 330]] } });
-      click(shadow().querySelector('.ed-as-card[data-key="div.plan"]'));
+      click(stageButton("Add"));
       await settle();
       expect(calls[0].body).toMatchObject({ op: "copy", at: 110, target: 210, place: "after" });
-      expect(document.querySelectorAll(".plan")).toHaveLength(3);
+      const plans = document.querySelectorAll(".plan");
+      expect(plans).toHaveLength(3);
       expect(status()).toContain("Added a plan card like \u201cStarter\u201d after div.plan");
-      // Still open, and it now counts three.
-      expect(shadow().querySelector(".ed-assets")!.hasAttribute("hidden")).toBe(false);
-      expect(shadow().querySelector('.ed-as-card[data-key="div.plan"] small')!.textContent).toBe("\u00d73");
+      expect(status()).toContain("Undo");
+      // Closed, so the new card can be seen, and it is the selection.
+      expect(insertOpen()).toBe(false);
+      expect(shadow().querySelector(".ed-crumb[data-current]")?.textContent).toBe("div.plan");
+      // Insert opens again on the same thing, which now counts three.
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      expect(row("div.plan").hasAttribute("data-on")).toBe(true);
+      expect(row("div.plan").querySelector("small")!.textContent).toBe("\u00d73");
     });
 
     it("adds text in a page's style after the selection, ready to type", async () => {
       page("", PLANS);
       open(document.querySelector(".lede")!);
       click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
-      click(shadow().querySelector('.ed-as-cat[data-cat="headings"]'));
-      expect(shadow().querySelectorAll(".ed-as-row")).toHaveLength(1);
+      focusRow("h2.title");
       answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 330, end: 330, length: 30 }], relocated: [[120, 330]] } });
-      click(shadow().querySelector('.ed-as-row[data-key="h2.title"]'));
+      click(stageButton("Add"));
       await settle();
       expect(calls[0].body).toMatchObject({ op: "copy", at: 120, target: 300, place: "after" });
       const made = document.querySelector(".lede + h2")!;
@@ -1351,18 +1381,48 @@ describe("the edit mode", () => {
       expect(made.getAttribute("contenteditable")).toBeTruthy();
     });
 
-    it("searches the whole page, grouped by category, and closes with Esc", () => {
+    it("drags from the stage as well as the list", () => {
+      page("", PLANS);
+      open(document.querySelectorAll("h2")[1]);
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      focusRow("div.plan");
+      const canvas = shadow().querySelector<HTMLElement>(".ed-as-canvas")!;
+      expect(canvas.classList.contains("ed-as-grab")).toBe(true);
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 60, clientY: 60 }));
+      expect(shadow().querySelector(".ed-assets")!.hasAttribute("data-dragging")).toBe(true);
+      window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }));
+      expect(shadow().querySelector(".ed-assets")!.hasAttribute("data-dragging")).toBe(false);
+    });
+
+    it("searches the whole page, grouped by kind, and closes with Esc", () => {
       page("", PLANS);
       open(document.querySelectorAll("h2")[0]);
       click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
       const search = shadow().querySelector(".ed-as-search") as HTMLInputElement;
       search.value = "price";
       search.dispatchEvent(new Event("input", { bubbles: true }));
-      expect(cards()).toEqual(["p.price"]);
-      expect(Array.from(shadow().querySelectorAll(".ed-as-sub")).map((x) => x.textContent)).toEqual(["Body"]);
-      expect(shadow().querySelector(".ed-as-cat[data-on]")).toBeNull();
+      expect(rows()).toEqual(["p.price"]);
+      expect(groups()).toEqual(["Body"]);
+      expect(shadow().querySelector(".ed-as-title")!.textContent).toBe("Text like \u201c$0\u201d");
       search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
-      expect(shadow().querySelector(".ed-assets")!.hasAttribute("hidden")).toBe(true);
+      expect(insertOpen()).toBe(false);
+    });
+
+    it("tells two components of the same name apart by the class the second adds", () => {
+      page(
+        "",
+        '<main data-osp-src="100">' +
+          '<div class="plan" data-osp-src="110"><h2 data-osp-src="120">A</h2><p data-osp-src="130">x</p></div>' +
+          '<div class="plan" data-osp-src="210"><h2 data-osp-src="220">B</h2><p data-osp-src="230">y</p></div>' +
+          '<div class="plan featured" data-osp-src="310"><h2 data-osp-src="320">C</h2><p data-osp-src="330">z</p></div>' +
+          "</main>",
+      );
+      boot();
+      enter();
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      expect(row("div.plan").querySelector(".ed-as-name")!.textContent).toBe("Plan card");
+      expect(row("div.plan.featured").querySelector(".ed-as-name")!.textContent).toBe("Plan card, featured");
     });
 
     it("leaves script-made layers out of Insert", () => {
@@ -1370,8 +1430,8 @@ describe("the edit mode", () => {
       boot();
       enter();
       click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
-      click(shadow().querySelector('.ed-as-cat[data-cat="buttons"]'));
-      expect(cards()).toEqual(["button.btn"]);
+      expect(rows()).toContain("button.btn");
+      expect(rows()).not.toContain("button.made");
     });
 
     it("puts a tool down with Esc, without touching the selection", () => {
@@ -1765,6 +1825,34 @@ describe("adding a slide", () => {
     expect(one.className).toBe("slide active");
     expect(two.getAttribute("data-osp-src")).toBe("200");
   });
+
+  it("turns to the new slide without handing it the old one's own classes", async () => {
+    document.body.innerHTML = [
+      '<main data-osp-src="50" class="deck">',
+      '<section data-osp-src="100" class="slide title active"><h1 data-osp-src="130">One</h1></section>',
+      '<section data-osp-src="200" class="slide" hidden><h1 data-osp-src="230">Two</h1></section>',
+      "</main>",
+    ].join("");
+    boot();
+    enter();
+    click(document.querySelector("h1"));
+    answers.push({
+      status: 200,
+      body: {
+        id: "e1",
+        hash: "h1",
+        edits: [{ start: 175, end: 175, length: 60 }],
+        created: 175,
+        slide: { cls: "slide", heading: "h1", headingCls: "", headingAt: 198 },
+      },
+    });
+    click(slideButton());
+    await settle();
+    const [one, made] = Array.from(document.querySelectorAll("section"));
+    expect(made.className).toBe("slide active");
+    expect(one.className).toBe("slide title");
+    expect(one.hasAttribute("hidden")).toBe(true);
+  });
 });
 
 describe("keys while one of the overlay's own buttons has focus", () => {
@@ -1925,40 +2013,64 @@ describe("slides in Insert", () => {
     ].join("");
   }
 
+  function libraryDeck(): void {
+    document.body.innerHTML = [
+      '<main data-osp-src="50" class="deck">',
+      '<section data-osp-src="100" class="slide active" data-layout="Title"><h1 data-osp-src="130">Hi</h1><p data-osp-src="160">Sub</p></section>',
+      '<section data-osp-src="200" class="slide" hidden><h2 data-osp-src="230">Plain</h2></section>',
+      '<section data-osp-src="250" hidden data-slide-library>',
+      '<section data-osp-src="300" class="slide" data-layout="Title"><h1 data-osp-src="330">Title here</h1></section>',
+      '<section data-osp-src="400" class="slide quote" data-layout="Quote"><blockquote data-osp-src="430">Words</blockquote><p data-osp-src="460">Name</p></section>',
+      "</section>",
+      "</main>",
+    ].join("");
+  }
+
   function openInsert(): void {
+    boot();
+    enter();
     click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
   }
 
-  function slideCards(): string[] {
-    return Array.from(shadow().querySelectorAll('.ed-as-body .ed-as-card .ed-as-name')).map((n) => n.textContent!);
+  /* The rows under Slides, by name. */
+  function slideRows(): string[] {
+    return Array.from(shadow().querySelectorAll('.ed-as-item[data-key^="slide-"] .ed-as-name')).map((n) => n.textContent!);
+  }
+  function row(key: string): HTMLElement {
+    const found = shadow().querySelector<HTMLElement>(`.ed-as-item[data-key="${key}"]`);
+    if (!found) throw new Error("no row " + key);
+    return found;
+  }
+  function focusRow(key: string): void {
+    row(key).dispatchEvent(new PointerEvent("pointerenter"));
+  }
+  function stageButton(words: string): HTMLElement {
+    const found = Array.from(shadow().querySelectorAll<HTMLElement>(".ed-as-stage .ed-as-do")).find((b) => b.textContent!.includes(words));
+    if (!found) throw new Error("no stage button " + words);
+    return found;
   }
 
-  it("lists a blank slide and one per layout the deck uses, on a deck only", () => {
+  it("lists one row per layout the deck uses, first, on a deck only", () => {
     deck();
-    boot();
-    enter();
     openInsert();
-    const cats = Array.from(shadow().querySelectorAll(".ed-as-cat")).map((b) => b.getAttribute("data-cat"));
-    expect(cats[0]).toBe("slides");
-    click(shadow().querySelector('.ed-as-cat[data-cat="slides"]'));
-    expect(slideCards()).toEqual(["Blank slide", "Heading + Text", "Heading + List"]);
-    const list = shadow().querySelector('.ed-as-card[data-key="slide-Heading + List"]')!;
-    expect(list.querySelector("small")!.textContent).toBe("×2");
+    expect(shadow().querySelector(".ed-as-list .ed-as-group")!.textContent).toBe("Slides");
+    // No blank slide: that is the bar's Add slide.
+    expect(slideRows()).toEqual(["Heading + Text", "Heading + List"]);
+    expect(row("slide-Heading + List").querySelector("small")!.textContent).toBe("\u00d72");
   });
 
   it("has no Slides on a page that is not a deck", () => {
     boot();
     enter();
-    openInsert();
-    expect(shadow().querySelector('.ed-as-cat[data-cat="slides"]')).toBeNull();
+    click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+    expect(shadow().querySelector('.ed-as-item[data-key^="slide-"]')).toBeNull();
   });
 
   it("adds a slide laid out like another, words and all, after the one on screen, and turns to it", async () => {
     deck();
-    boot();
-    enter();
     openInsert();
-    click(shadow().querySelector('.ed-as-cat[data-cat="slides"]'));
+    focusRow("slide-Heading + List");
+    expect(stageButton("Add after").textContent).toBe("Add after slide 1");
     // The copy goes in at 175: <section class="slide"> is 23 characters, then
     // the template's contents, which started at 223, in the same order.
     answers.push({
@@ -1972,7 +2084,7 @@ describe("slides in Insert", () => {
         slide: { cls: "slide", heading: "h2", headingCls: "", headingAt: 198 },
       },
     });
-    click(shadow().querySelector('.ed-as-card[data-key="slide-Heading + List"]'));
+    click(stageButton("Add after"));
     await settle();
 
     expect(calls[0].body).toMatchObject({ op: "slide", at: 100, like: 200 });
@@ -1989,16 +2101,122 @@ describe("slides in Insert", () => {
     expect(made.hasAttribute("hidden")).toBe(false);
     expect(sections[0].hasAttribute("hidden")).toBe(true);
     expect(made.id).toBe("");
+    expect(shadow().querySelector(".ed-assets")!.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("names and groups slides by the deck's own layout label, with shape for the unlabelled", () => {
+    document.body.innerHTML = [
+      '<main data-osp-src="50" class="deck">',
+      '<section data-osp-src="100" class="slide active" data-layout="title"><h1 data-osp-src="130">Hi</h1></section>',
+      '<section data-osp-src="200" class="slide" hidden data-layout="title"><h1 data-osp-src="230">Hey</h1><p data-osp-src="260">Sub</p></section>',
+      '<section data-osp-src="300" class="slide" hidden data-template="two-column"><h2 data-osp-src="330">A</h2><p data-osp-src="360">B</p></section>',
+      '<section data-osp-src="400" class="slide" hidden><h2 data-osp-src="430">C</h2><ul data-osp-src="460"><li data-osp-src="470">D</li></ul></section>',
+      "</main>",
+    ].join("");
+    openInsert();
+    // Two Title slides of different shapes are one layout; the label wins over the shape.
+    expect(slideRows()).toEqual(["Title", "Two column", "Heading + List"]);
+    expect(row("slide-layout:title").querySelector("small")!.textContent).toBe("\u00d72");
+  });
+
+  it("offers the layouts of the page's slide library first, and does not count it as a slide", () => {
+    libraryDeck();
+    openInsert();
+    expect(slideRows()).toEqual(["Title", "Quote", "Heading"]);
+    // The library's Title stands for the layout; the deck has one slide of it.
+    expect(row("slide-layout:title").querySelector("small")!.textContent).toBe("library \u00b7 \u00d71");
+    expect(row("slide-layout:quote").querySelector("small")!.textContent).toBe("library");
+    // Its layouts are not taken apart into text styles and components.
+    expect(shadow().querySelector('.ed-as-item[data-key="blockquote"]')).toBeNull();
+  });
+
+  it("adds a slide from the library after the one on screen, labelled as its layout", async () => {
+    libraryDeck();
+    openInsert();
+    focusRow("slide-layout:quote");
+    answers.push({
+      status: 200,
+      body: {
+        id: "e1",
+        hash: "h1",
+        edits: [{ start: 175, end: 175, length: 90 }],
+        created: 175,
+        relocated: [[430, 230], [460, 260]],
+        slide: { cls: "slide quote", layout: ["data-layout", "Quote"], heading: "", headingCls: "", headingAt: -1 },
+      },
+    });
+    click(stageButton("Add after"));
+    await settle();
+
+    expect(calls[0].body).toMatchObject({ op: "slide", at: 100, like: 400 });
+    const made = document.querySelector('main > section[data-osp-src="175"]')!;
+    expect(made).not.toBeNull();
+    expect(made.previousElementSibling!.getAttribute("data-osp-src")).toBe("100");
+    expect(made.className).toBe("slide quote active");
+    expect(made.getAttribute("data-layout")).toBe("Quote");
+    expect(made.hasAttribute("hidden")).toBe(false);
+    expect(made.querySelector("blockquote")!.getAttribute("data-osp-src")).toBe("230");
+    // The library keeps its template.
+    expect(document.querySelector('[data-slide-library] [data-layout="Quote"] blockquote')).not.toBeNull();
+  });
+
+  it("replaces the slide on screen with a layout, keeping every word, and Undo puts it back", async () => {
+    libraryDeck();
+    openInsert();
+    focusRow("slide-layout:quote");
+    expect(stageButton("Replace").textContent).toBe("Replace slide 1");
+    // The server put the heading in the quote's place and the subtitle in the
+    // paragraph's; the new contents start right after the start tag.
+    answers.push({
+      status: 200,
+      body: {
+        id: "e1",
+        hash: "h1",
+        edits: [{ start: 109, end: 109, length: 6 }, { start: 155, end: 190, length: 44 }],
+        replaced: {
+          inner: "<blockquote>Hi</blockquote><p>Sub</p><p>Extra</p>",
+          stamps: [161, 188, 198],
+          addClasses: ["quote"],
+          removeClasses: [],
+          layout: ["data-layout", "Quote"],
+          placed: 2,
+          added: 1,
+        },
+      },
+    });
+    const slide = document.querySelector('main > section[data-osp-src="100"]')!;
+    click(stageButton("Replace"));
+    await settle();
+
+    expect(calls[0].body).toMatchObject({ op: "replace-slide", at: 100, like: 400 });
+    // The same slide, still on screen, with the new layout's parts and its words.
+    expect(document.querySelector('main > section[data-osp-src="100"]')).toBe(slide);
+    expect(slide.className).toBe("slide active quote");
+    expect(slide.getAttribute("data-layout")).toBe("Quote");
+    expect(slide.querySelector("blockquote")!.textContent).toBe("Hi");
+    expect(Array.from(slide.querySelectorAll("[data-osp-src]")).map((n) => n.getAttribute("data-osp-src"))).toEqual(["161", "188", "198"]);
+    // The deck's other slides moved along.
+    expect(document.querySelector("h2")!.getAttribute("data-osp-src")).toBe("245");
+    expect(shadow().querySelector(".ed-assets")!.hasAttribute("hidden")).toBe(true);
+    expect(status()).toContain("Gave slide 1 the Quote layout");
+    expect(status()).toContain("1 part with no place in it is at the end of the slide");
+
+    answers.push({ status: 200, body: { hash: "h0", edits: [{ start: 109, end: 115, length: 0 }, { start: 161, end: 205, length: 35 }] } });
+    key("Escape");
+    key("z", { metaKey: true });
+    await settle();
+    expect(slide.className).toBe("slide active");
+    expect(slide.getAttribute("data-layout")).toBe("Title");
+    expect(slide.querySelector("h1")!.getAttribute("data-osp-src")).toBe("130");
+    expect(slide.querySelector("p")!.textContent).toBe("Sub");
+    expect(document.querySelector("h2")!.getAttribute("data-osp-src")).toBe("230");
   });
 
   it("is a click, not a drag", () => {
     deck();
-    boot();
-    enter();
     openInsert();
-    click(shadow().querySelector('.ed-as-cat[data-cat="slides"]'));
-    const card = shadow().querySelector('.ed-as-card[data-key="slide-Blank slide"], .ed-as-card[data-key="slide-blank"]')!;
-    expect(card.getAttribute("title")).toContain("click to add it after the slide on screen");
-    expect(card.getAttribute("title")).not.toContain("drag");
+    focusRow("slide-Heading + List");
+    expect(row("slide-Heading + List").getAttribute("title")).not.toContain("drag");
+    expect(shadow().querySelector(".ed-as-canvas")!.classList.contains("ed-as-grab")).toBe(false);
   });
 });

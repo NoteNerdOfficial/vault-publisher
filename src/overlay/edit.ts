@@ -62,6 +62,7 @@ export interface EditShift {
 export type EditRequest =
   | { op: "delete" | "hide" | "duplicate"; at: number }
   | { op: "slide"; at: number; like?: number }
+  | { op: "replace-slide"; at: number; like: number }
   | { op: "move"; at: number; target: number; place: "before" | "after" | "inside" }
   | { op: "text"; at: number; text: string }
   | { op: "texts"; at: number; texts: string[] }
@@ -111,8 +112,26 @@ export type StyleProps = Array<[string, string]>;
 export type Relocation = Array<[number, number]>;
 
 export type OpResult =
-  | { ok: true; edits: TextEdit[]; relocated?: Relocation; created?: number; slide?: NewSlide }
+  | { ok: true; edits: TextEdit[]; relocated?: Relocation; created?: number; slide?: NewSlide; replaced?: ReplacedSlide }
   | { ok: false; error: string };
+
+/**
+ * What the page needs to show a slide whose layout was replaced without
+ * reloading: its new contents as the file now has them, the stamp of each
+ * element in them in document order, and the class and label changes made
+ * to its start tag (made one by one, so classes a deck's script toggles
+ * survive). `placed` is how many of the slide's parts went into the new
+ * layout's places, `added` how many had none and went at the end.
+ */
+export interface ReplacedSlide {
+  inner: string;
+  stamps: number[];
+  addClasses: string[];
+  removeClasses: string[];
+  layout: [string, string | null] | null;
+  placed: number;
+  added: number;
+}
 
 /**
  * What the page needs to build a new slide of its own, without being sent
@@ -121,6 +140,8 @@ export type OpResult =
  */
 export interface NewSlide {
   cls: string;
+  /** The layout label the copy carries, as [attribute, value]: only on a copy. */
+  layout?: [string, string] | null;
   heading: string;
   headingCls: string;
   headingAt: number;
@@ -629,6 +650,35 @@ const SLIDE_STATE = new Set([
   "selected", "is-active", "is-current", "is-visible", "on",
 ]);
 
+/**
+ * Attributes a deck writes to say which layout a slide is, read in this
+ * order. Insert names and groups slides by it, and a slide copied from
+ * another keeps it, so the copy is still one of that layout.
+ */
+export const SLIDE_LAYOUT_ATTRS = ["data-layout", "data-template", "data-slide-layout"];
+
+/** The attribute a page puts on the hidden element that holds its slide library. */
+export const SLIDE_LIBRARY_ATTR = "data-slide-library";
+
+function attrOf(element: Element, name: string): string | undefined {
+  return element.attrs.find((attr) => attr.name === name)?.value;
+}
+
+/** The layout label a slide carries, as [attribute, value], or null. */
+function layoutOf(element: Element): [string, string] | null {
+  for (const name of SLIDE_LAYOUT_ATTRS) {
+    const value = attrOf(element, name)?.trim();
+    if (value) return [name, value];
+  }
+  return null;
+}
+
+/** Whether this is one of the layouts in a page's slide library. */
+function inLibrary(element: Element): boolean {
+  const parent = element.parentNode;
+  return !!parent && isElement(parent) && attrOf(parent, SLIDE_LIBRARY_ATTR) !== undefined;
+}
+
 function classesOf(element: Element): string[] {
   const value = element.attrs.find((attr) => attr.name === "class")?.value ?? "";
   return value.split(/\s+/).filter(Boolean);
@@ -670,8 +720,8 @@ function newSlide(source: string, element: Element, doc: Document, like?: Elemen
 
   const [start, end] = rangeOf(element, source);
   const line = ownLine(source, start, end);
+  if (like) return slideLike(source, element, doc, like, shared);
   const open = `<${element.tagName}${classAttribute(cls)}>`;
-  if (like) return slideLike(source, element, doc, like, open, cls);
 
   const head = firstHeading(element);
   const heading = head?.tagName ?? "h2";
@@ -707,18 +757,33 @@ function newSlide(source: string, element: Element, doc: Document, like?: Elemen
 }
 
 /**
- * A slide after the given one, laid out like another slide of the same deck:
- * that slide's contents as they are in the file, words included, inside the
- * start tag a new slide gets (the deck's shared classes, nothing of one
- * slide's own). The contents are copied character for character, so their
- * indentation is the deck's already; `relocated` says where each copied
- * element now starts, for the page to re-stamp its copy rather than reload.
+ * A slide after the given one, laid out like another: a slide of the same
+ * deck, or a layout from the page's slide library (a direct child of the
+ * element marked `data-slide-library`). That slide's contents as they are
+ * in the file, words included, go inside the start tag a new slide gets:
+ * the deck's shared classes, nothing of one slide's own, and the layout
+ * label (`data-layout` and its kin) so the copy is still that layout.
+ *
+ * A library layout is a layout and not a slide, so its classes come too,
+ * less any that say a slide is showing: `two-col` on a template is how
+ * that layout is styled. Its tag need not be the deck's; the new slide is
+ * always the deck's tag.
+ *
+ * The contents are copied character for character, so their indentation
+ * is the file's already; `relocated` says where each copied element now
+ * starts, for the page to re-stamp its copy rather than reload.
  */
-function slideLike(source: string, element: Element, doc: Document, like: Element, open: string, cls: string): OpResult {
+function slideLike(source: string, element: Element, doc: Document, like: Element, shared: string[]): OpResult {
   const loc = like.sourceCodeLocation;
-  if (like.tagName !== element.tagName || like.parentNode !== element.parentNode || !loc?.startTag || !loc.endTag) {
-    return { ok: false, error: "That isn't a slide of this deck." };
+  const library = inLibrary(like);
+  const sibling = like.tagName === element.tagName && like.parentNode === element.parentNode;
+  if (!(sibling || library) || !loc?.startTag || !loc.endTag) {
+    return { ok: false, error: "That isn't a slide of this deck or of its library." };
   }
+  const classes = library ? shared.concat(classesOf(like).filter((c) => !shared.includes(c))) : shared;
+  const cls = classes.filter((c) => !SLIDE_STATE.has(c.toLowerCase())).join(" ");
+  const layout = layoutOf(like);
+  const open = `<${element.tagName}${classAttribute(cls)}${layout ? ` ${layout[0]}=${quoteAttribute(layout[1])}` : ""}>`;
   const innerStart = loc.startTag.endOffset;
   const innerEnd = loc.endTag.startOffset;
   const markup = open + source.slice(innerStart, innerEnd) + `</${element.tagName}>`;
@@ -735,10 +800,211 @@ function slideLike(source: string, element: Element, doc: Document, like: Elemen
     relocated: relocate(doc, source, innerStart, innerEnd, inner),
     slide: {
       cls,
+      layout,
       heading: head?.tagName ?? "",
       headingCls: head ? classesOf(head).join(" ") : "",
       headingAt: headAt === undefined ? -1 : inner + (headAt - innerStart),
     },
+  };
+}
+
+/**
+ * One run of words (or a picture) on a slide, as replace-slide moves it:
+ * `inner` is what fills a place in the new layout, `outer` the whole thing
+ * as written, and `kind` what sort of place it fits.
+ */
+interface SlidePart {
+  kind: "heading" | "text" | "list" | "quote" | "block";
+  /** A paragraph, heading or quote of its own, rather than loose words. */
+  element: boolean;
+  tag: string;
+  inner: [number, number];
+  outer: [number, number];
+}
+
+const PART_KIND: Record<string, SlidePart["kind"]> = {
+  h1: "heading", h2: "heading", h3: "heading", h4: "heading", h5: "heading", h6: "heading",
+  p: "text", ul: "list", ol: "list", dl: "list", blockquote: "quote",
+  img: "block", figure: "block", picture: "block", svg: "block", video: "block", audio: "block",
+  table: "block", pre: "block", iframe: "block", canvas: "block", object: "block",
+};
+const WORDS = new Set<SlidePart["kind"]>(["heading", "text", "quote"]);
+
+/**
+ * A slide's parts in reading order. A container (a column, a card) is
+ * looked inside; a paragraph, heading, list, quote or picture is one part;
+ * words outside any of those, or in an inline element (a link, a span), are
+ * a part of loose text.
+ */
+function slideParts(node: Element, source: string): SlidePart[] {
+  const out: SlidePart[] = [];
+  const walk = (parent: Element): void => {
+    for (const child of parent.childNodes) {
+      const loc = child.sourceCodeLocation;
+      if (!loc) continue;
+      if (child.nodeName === "#text") {
+        const text = source.slice(loc.startOffset, loc.endOffset);
+        const lead = text.length - text.trimStart().length;
+        const words = text.trim();
+        if (!words) continue;
+        const start = loc.startOffset + lead;
+        out.push({ kind: "text", element: false, tag: "", inner: [start, start + words.length], outer: [start, start + words.length] });
+        continue;
+      }
+      if (!isElement(child) || RAW_TEXT.has(child.tagName) || !child.sourceCodeLocation?.startTag) continue;
+      const tag = child.tagName;
+      const el = child.sourceCodeLocation;
+      const outer: [number, number] = [el.startOffset, el.endOffset];
+      const kind = PART_KIND[tag];
+      if (kind) {
+        const inner: [number, number] = el.endTag ? [el.startTag!.endOffset, el.endTag.startOffset] : outer;
+        out.push({ kind, element: true, tag, inner, outer });
+      } else if (INLINE.has(tag)) {
+        out.push({ kind: "text", element: false, tag, inner: outer, outer });
+      } else {
+        walk(child);
+      }
+    }
+  };
+  walk(node);
+  return out;
+}
+
+/** The classes a layout adds to a deck's own: its library template's, less the shared and the showing ones. */
+function layoutClasses(template: Element | null, shared: string[]): string[] {
+  if (!template) return [];
+  return classesOf(template).filter((c) => !shared.includes(c) && !SLIDE_STATE.has(c.toLowerCase()));
+}
+
+/** The library template for a layout label, if the page has one. */
+function libraryTemplate(doc: Document, label: string): Element | null {
+  let found: Element | null = null;
+  const walk = (node: Node): void => {
+    if (found || !("childNodes" in node)) return;
+    for (const child of node.childNodes) {
+      if (found || !isElement(child)) continue;
+      if (inLibrary(child) && layoutOf(child)?.[1] === label) {
+        found = child;
+        return;
+      }
+      walk(child);
+    }
+  };
+  walk(doc);
+  return found;
+}
+
+/**
+ * The slide on screen, laid out like another (a library layout or a slide
+ * of the deck), keeping every word it had.
+ *
+ * The slide keeps its own start tag, so its id, its place in the deck and
+ * whatever marks it as showing stay; only its layout's classes and label
+ * change. Its contents become the layout's, with the slide's words put
+ * into the layout's places: each heading, paragraph, list and quote into
+ * the next place of the same kind, then any words still without a place
+ * into a heading, paragraph or quote place left over. What has no place
+ * at all is still kept, at the end of the slide: words as a paragraph of
+ * body text, a list or a picture as it was. A place the slide had nothing
+ * for keeps the layout's own words, as a prompt.
+ */
+function replaceSlide(source: string, element: Element, doc: Document, like: Element, at: number): OpResult {
+  const loc = element.sourceCodeLocation;
+  const tpl = like.sourceCodeLocation;
+  const library = inLibrary(like);
+  const sibling = like.tagName === element.tagName && like.parentNode === element.parentNode;
+  if (like === element) return { ok: false, error: "That is the slide on screen already." };
+  if (!(sibling || library) || !loc?.startTag || !loc.endTag || !tpl?.startTag || !tpl.endTag) {
+    return { ok: false, error: "That isn't a layout of this deck or of its library." };
+  }
+
+  // The words, and the layout's places for them.
+  const parts = slideParts(element, source);
+  const places = slideParts(like, source).filter((p) => p.element && p.kind !== "block");
+  const filled = new Map<SlidePart, SlidePart>();
+  const left: SlidePart[] = [];
+  for (const part of parts) {
+    const place = places.find((p) => !filled.has(p) && p.kind === part.kind);
+    if (place && part.kind !== "block") filled.set(place, part);
+    else left.push(part);
+  }
+  const added: SlidePart[] = [];
+  for (const part of left) {
+    const place = WORDS.has(part.kind) ? places.find((p) => !filled.has(p) && WORDS.has(p.kind)) : undefined;
+    if (place) filled.set(place, part);
+    else added.push(part);
+  }
+
+  const innerStart = tpl.startTag.endOffset;
+  const innerEnd = tpl.endTag.startOffset;
+  let inner = source.slice(innerStart, innerEnd);
+  const fills = [...filled.entries()].sort((a, b) => b[0].inner[0] - a[0].inner[0]);
+  for (const [place, part] of fills) {
+    const words = source.slice(part.inner[0], part.inner[1]);
+    inner = inner.slice(0, place.inner[0] - innerStart) + words + inner.slice(place.inner[1] - innerStart);
+  }
+  if (added.length) {
+    const indent = inner.match(/\n([ \t]*)\S/)?.[1];
+    const end = inner.trimEnd().length;
+    const extra = added
+      .map((part) => {
+        if (part.kind === "list" || part.kind === "block" || (part.element && part.tag === "p")) {
+          return source.slice(part.outer[0], part.outer[1]);
+        }
+        return `<p>${source.slice(part.inner[0], part.inner[1])}</p>`;
+      })
+      .map((text) => (indent === undefined ? text : "\n" + indent + text))
+      .join("");
+    inner = inner.slice(0, end) + extra + inner.slice(end);
+  }
+
+  // The start tag: the old layout's classes out, the new one's in, the label changed.
+  const parent = element.parentNode;
+  const siblings = parent && "childNodes" in parent
+    ? parent.childNodes.filter((n): n is Element => isElement(n) && n.tagName === element.tagName)
+    : [element];
+  const shared = siblings.reduce((common, s) => common.filter((c) => classesOf(s).includes(c)), classesOf(element));
+  const oldLabel = layoutOf(element);
+  const oldExtra = layoutClasses(oldLabel ? libraryTemplate(doc, oldLabel[1]) : null, shared);
+  const newExtra = library ? layoutClasses(like, shared) : classesOf(like).filter((c) => !shared.includes(c) && !SLIDE_STATE.has(c.toLowerCase()));
+  const had = classesOf(element);
+  const removeClasses = oldExtra.filter((c) => !newExtra.includes(c) && had.includes(c));
+  const addClasses = newExtra.filter((c) => !had.includes(c));
+  const edits: TextEdit[] = [];
+  if (removeClasses.length || addClasses.length) {
+    const next = had.filter((c) => !removeClasses.includes(c)).concat(addClasses);
+    edits.push(attributeEdit(element, source, "class", next.length ? next.join(" ") : null));
+  }
+  const newLabel = layoutOf(like);
+  let layout: [string, string | null] | null = null;
+  if (newLabel && oldLabel?.[1] !== newLabel[1]) layout = [oldLabel ? oldLabel[0] : newLabel[0], newLabel[1]];
+  else if (!newLabel && oldLabel) layout = [oldLabel[0], null];
+  if (layout) {
+    const edit = attributeEdit(element, source, layout[0], layout[1]);
+    // Two new attributes go at the same spot: one insertion, not two.
+    const same = edits.find((e) => e.start === e.end && edit.start === edit.end && e.start === edit.start);
+    if (same) same.text += edit.text;
+    else if (edit.start !== edit.end || edit.text) edits.push(edit);
+  }
+  edits.push({ start: loc.startTag.endOffset, end: loc.endTag.startOffset, text: inner });
+
+  // Where each element of the new contents starts, for the page to stamp its copy.
+  const after = elementAt(parseSource(applyEdits(source, edits)), at);
+  const stamps: number[] = [];
+  const collect = (node: Element): void => {
+    for (const child of node.childNodes) {
+      if (!isElement(child)) continue;
+      const start = child.sourceCodeLocation?.startTag?.startOffset;
+      if (start !== undefined) stamps.push(start);
+      collect(child);
+    }
+  };
+  if (after) collect(after);
+
+  return {
+    ok: true,
+    edits,
+    replaced: { inner, stamps, addClasses, removeClasses, layout, placed: filled.size, added: added.length },
   };
 }
 
@@ -845,6 +1111,12 @@ export function planOp(source: string, request: EditRequest): OpResult {
         edits: [{ start: copy.at, end: copy.at, text: copy.text }],
         relocated: relocate(doc, source, start, end, copy.at + copy.prefix),
       };
+    }
+
+    case "replace-slide": {
+      const like = elementAt(doc, request.like);
+      if (!like) return { ok: false, error: GONE };
+      return replaceSlide(source, element, doc, like, request.at);
     }
 
     case "slide": {

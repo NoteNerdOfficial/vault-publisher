@@ -25,6 +25,14 @@
  * The page is not reloaded for it, so the edit stays on the undo stack and
  * the deck stays where the user was.
  *
+ * A page's **slide library** (a hidden element marked `data-slide-library`,
+ * holding one example of each layout) is skipped by the walk, wherever it
+ * sits: hidden among the slides it would otherwise read as one more page.
+ * Insert offers its layouts, and Add slide copies one like any slide.
+ *
+ * **Replace** (from Insert) gives the slide on screen another layout and
+ * keeps every word on it; see `replaceSlide` below.
+ *
  * **Delete slide** is the server's ordinary delete of the slide on screen,
  * with the deck turned to its neighbour first, so the page is never left
  * with every slide hidden.
@@ -68,7 +76,8 @@ export const EDIT_DECK = String.raw`
       var shown = [];
       for (var i = 0; i < parent.children.length; i++) {
         var kid = parent.children[i];
-        if (ours(kid)) continue;
+        // A slide library is the page's stock of layouts, never one of its pages.
+        if (ours(kid) || kid.hasAttribute("data-slide-library")) continue;
         seen++;
         var up = deckShown(kid);
         if (up) shown.push(kid);
@@ -115,6 +124,12 @@ export const EDIT_DECK = String.raw`
     return deckSeen;
   }
 
+  /* A layout in the page's slide library: a child of the element marked so. */
+  function inSlideLibrary(n) {
+    var p = n && n.parentElement;
+    return !!(p && p.hasAttribute("data-slide-library"));
+  }
+
   /* Takes another page's attribute as this one's, or drops it. */
   function copyAttr(to, from, name) {
     var value = from.getAttribute(name);
@@ -122,10 +137,47 @@ export const EDIT_DECK = String.raw`
     else to.setAttribute(name, value);
   }
 
+  /*
+   * Classes that say a page is up or not, as opposed to what it is. Only
+   * these change hands in a swap: a slide's own classes (a layout's
+   * two-col, a title slide's title) stay on the slide, where swapping the
+   * whole attribute would hand them to its neighbour.
+   */
+  var DECK_STATE_CLASS = /(^|[-_])(active|current|present|past|future|visible|hidden|show|shown|selected|on|off|open)$/i;
+
+  function stateClasses(n) {
+    return String(n.getAttribute("class") || "").split(/\s+/).filter(function (c) {
+      return c && DECK_STATE_CLASS.test(c);
+    });
+  }
+
+  /*
+   * Gives each page the other's state classes, keeping its own. A deck whose
+   * state classes are none of the known words gets the whole attribute
+   * swapped, as before.
+   */
+  function swapStateClasses(a, b) {
+    var fromA = stateClasses(a);
+    var fromB = stateClasses(b);
+    if (!fromA.length && !fromB.length) {
+      var cls = a.getAttribute("class");
+      copyAttr(a, b, "class");
+      if (cls === null) b.removeAttribute("class");
+      else b.setAttribute("class", cls);
+      return;
+    }
+    fromA.forEach(function (c) { a.classList.remove(c); });
+    fromB.forEach(function (c) { b.classList.remove(c); });
+    fromB.forEach(function (c) { a.classList.add(c); });
+    fromA.forEach(function (c) { b.classList.add(c); });
+  }
+
   /* Swaps which of two pages is up, in the deck's own vocabulary. */
   function swapDeckState(a, b) {
+    swapStateClasses(a, b);
     for (var i = 0; i < DECK_STATE_ATTRS.length; i++) {
       var name = DECK_STATE_ATTRS[i];
+      if (name === "class") continue;
       var fromA = a.getAttribute(name);
       copyAttr(a, b, name);
       if (fromA === null) b.removeAttribute(name);
@@ -151,8 +203,8 @@ export const EDIT_DECK = String.raw`
       message = why;
       return refresh();
     }
-    if (like && deck.members.indexOf(like) === -1) {
-      message = "That slide isn't in this deck any more.";
+    if (like && deck.members.indexOf(like) === -1 && !inSlideLibrary(like)) {
+      message = "That slide isn't in this deck or its library any more.";
       return refresh();
     }
     // The layout as it is now: what the file holds, before the copy is made.
@@ -180,6 +232,7 @@ export const EDIT_DECK = String.raw`
           var info = data.slide;
           made = document.createElement(from.tagName.toLowerCase());
           if (info.cls) made.className = info.cls;
+          if (info.layout) made.setAttribute(info.layout[0], info.layout[1]);
           if (kids) {
             kids.forEach(function (k) {
               made.appendChild(k);
@@ -219,6 +272,7 @@ export const EDIT_DECK = String.raw`
         deckSeenAt = 0;
       },
       function () {
+        if (typeof closeAssets === "function") closeAssets();
         select(heading || made);
         message = "Added a slide after " + name + ". Undo with " + UNDO_KEY +
           ". If the deck's own arrows skip it, Reload.";
@@ -226,6 +280,129 @@ export const EDIT_DECK = String.raw`
         else refresh();
       },
     );
+  }
+
+  /*
+   * Gives the slide on screen another layout, keeping every word on it.
+   *
+   * The server decides where each word goes (see replaceSlide in edit.ts)
+   * and sends back the slide's new contents with a stamp for each element;
+   * the page swaps the slide's children for those and adds and takes away
+   * the layout's classes one by one, so the classes a deck's script toggles
+   * stay. The slide itself, its place and its stamp are unchanged, so the
+   * deck stays on it. The old children are kept whole for Undo, taken out
+   * of the page before the stamps move so theirs are right again then.
+   */
+  function replaceSlide(like) {
+    if (busy || editing || unavailable || stale) return;
+    var deck = currentDeck(true);
+    if (!deck) {
+      message = "This page isn't a slide deck: no run of pages with one shown at a time.";
+      return refresh();
+    }
+    var cur = deck.shown;
+    var why = whyNot(cur) || whyNot(like);
+    if (why) {
+      message = why;
+      return refresh();
+    }
+    if (like === cur) {
+      message = "That's the layout of the slide on screen already.";
+      return refresh();
+    }
+    var name = "slide " + (deck.members.indexOf(cur) + 1);
+    var info = null;
+    var oldKids = null;
+    var newKids = null;
+    var oldClass = null;
+    var oldLayout = null;
+    act(
+      { op: "replace-slide", at: stampOf(cur), like: stampOf(like) },
+      "layout of " + name,
+      function (data) {
+        if (!info) info = data.replaced;
+        oldKids = Array.prototype.slice.call(cur.childNodes);
+        oldClass = cur.getAttribute("class");
+        if (info.layout) oldLayout = cur.getAttribute(info.layout[0]);
+        quiet(function () {
+          oldKids.forEach(function (k) {
+            cur.removeChild(k);
+          });
+        });
+        remap(data.edits);
+        if (!newKids) {
+          var box = document.createElement(cur.tagName.toLowerCase());
+          box.innerHTML = info.inner;
+          var made = box.querySelectorAll("*");
+          // The browser reads the markup into the same elements the server
+          // did; if it somehow didn't, no stamp at all beats a wrong one.
+          var trusted = made.length === info.stamps.length;
+          for (var i = 0; i < made.length; i++) {
+            if (trusted) made[i].setAttribute(ATTR, String(info.stamps[i]));
+          }
+          newKids = Array.prototype.slice.call(box.childNodes);
+        }
+        quiet(function () {
+          newKids.forEach(function (k) {
+            cur.appendChild(k);
+          });
+          info.removeClasses.forEach(function (c) {
+            cur.classList.remove(c);
+          });
+          info.addClasses.forEach(function (c) {
+            cur.classList.add(c);
+          });
+          if (info.layout) {
+            if (info.layout[1] === null) cur.removeAttribute(info.layout[0]);
+            else cur.setAttribute(info.layout[0], info.layout[1]);
+          }
+        });
+        if (selected && !selected.isConnected) selected = null;
+        deckSeenAt = 0;
+      },
+      function (back) {
+        quiet(function () {
+          newKids.forEach(function (k) {
+            if (k.parentNode) k.parentNode.removeChild(k);
+          });
+        });
+        remap(back.edits);
+        quiet(function () {
+          oldKids.forEach(function (k) {
+            cur.appendChild(k);
+          });
+          if (oldClass === null) cur.removeAttribute("class");
+          else cur.setAttribute("class", oldClass);
+          if (info.layout) {
+            if (oldLayout === null) cur.removeAttribute(info.layout[0]);
+            else cur.setAttribute(info.layout[0], oldLayout);
+          }
+        });
+        if (selected && !selected.isConnected) selected = null;
+        deckSeenAt = 0;
+      },
+      function () {
+        if (typeof closeAssets === "function") closeAssets();
+        select(cur);
+        message = "Gave " + name + " the " + (layoutLabelOf(like) || "chosen") + " layout" +
+          (info.added
+            ? ". " + info.added + (info.added === 1 ? " part" : " parts") + " with no place in it " +
+              (info.added === 1 ? "is" : "are") + " at the end of the slide"
+            : ", with every word in a place of its own") +
+          ". Undo with " + UNDO_KEY + ".";
+        refresh();
+      },
+    );
+  }
+
+  /* The deck's own name for a layout, as Insert shows it, or "". */
+  function layoutLabelOf(n) {
+    var attrs = ["data-layout", "data-template", "data-slide-layout"];
+    for (var i = 0; i < attrs.length; i++) {
+      var v = String(n.getAttribute(attrs[i]) || "").trim();
+      if (v) return v.replace(/[-_]+/g, " ");
+    }
+    return "";
   }
 
   /*

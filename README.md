@@ -622,24 +622,29 @@ thumbnails with a search. R adds a rectangle in Edit mode, as in Figma, so
 Review mode is a click on the notch.
 
 **Insert** opens a palette above the bar of what the page is already made
-of, each shown as a preview in the page's own styles: its text styles (the
-heading like "Pick a plan", the price like "$0") and its components (a plan
-card, a button, a quote, a form field). Nothing has to be set up; they are
-found from the page. It opens on what is used where the selection is, such
-as **In Plan card**, so the usual next thing comes first. Everything else is
-in categories found the same way, Headings, Body and Small text, then
-Buttons, Cards, Lists & content, Forms, Navigation, and Badges & media, with
-the plain **Basics** (a heading, button, link, input, divider or list in the
-page's own classes) last. Search covers the whole page. Click one to add it
-by the selection, where a card goes beside the other cards, or drag it onto
-the page to put it where the line shows. A text style or component is a copy
-of the page's own element, so it keeps the page's classes and follows its
-stylesheet, and text arrives ready to type over.
+of: its text styles (the heading like "Pick a plan", the price like "$0")
+and its components (a plan card, a button, a quote, a form field). Nothing
+has to be set up; they are found from the page. On the left is a list of
+everything, once each, under what kind of thing it is: Headings, Body and
+Small text, then Buttons, Cards, Lists & content, Forms, Navigation, and
+Badges & media, with the plain **Basics** (a heading, button, link, input,
+divider or list in the page's own classes) last. On the right is a stage
+that shows the one you point at, or move to with the arrow keys, large
+enough to tell a plan card from a featured one: at **Fit**, or at **100%**,
+its size on the page. It opens on what is used where the selection is, so
+the usual next thing is up first. Search covers the whole page. The
+stage's **Add** button adds it by the selection, where a card goes beside
+the other cards, and says where before you click; or drag it, from its row
+or from the stage, onto the page to put it where the line shows. A text
+style or component is a copy of the page's own element, so it keeps the
+page's classes and follows its stylesheet, and text arrives ready to type
+over. Once something is added the palette closes, so you see it in place,
+selected; **Insert** opens it again on the same thing.
 
-![Insert open above the bar, with the Team plan's title selected: In Plan
-card lists the badge, title, price, feature list, primary button and note as
-previews in the page's own styles, with the page's other text styles and
-components in categories down the side.](media/insert.png)
+![Insert open above the bar with the Team plan card selected: the list on
+the left has the page's buttons, cards and lists, each with a small preview
+and a count, and the stage on the right shows "Plan card, featured" full
+size, with a button to add it after the selected card.](media/insert.png)
 
 **Slide decks.** On a page that shows one slide at a time, the bar gains
 **Add slide**. A deck is recognised by what it does rather than by a
@@ -653,13 +658,46 @@ uses. The deck turns to it with the heading ready to type over, and Undo
 takes it away again. **Delete slide** removes the slide on screen from the
 file and shows the next one (or the previous one, if it was the last); Undo
 brings it back and returns you to it. A deck's last slide can't be deleted.
-**Insert** also has **Slides** on a deck: **Blank slide**, then one of
-each layout the deck already uses (slides whose parts are the same kinds in
-the same order count as one, such as "Heading + List"), each previewed from a
-real slide. Click one to add a slide like it after the one on screen, with its
-words kept and its heading ready to type over. Slides are added with a click
-rather than dragged, since a slide's place is in the deck's order, not
-somewhere on the page.
+**Insert** also lists **Slides** on a deck, first: the layouts of the
+deck's slide library, if it has one, then one of each layout the deck
+already uses, each previewed from a real slide. (A blank slide is the bar's
+**Add slide**.) A layout is named
+and grouped by the label the deck gives it, `data-layout` (or
+`data-template`, `data-slide-layout`), so every `data-layout="title"` slide
+is one entry called "Title". Slides with no label are grouped by shape
+instead: parts of the same kinds in the same order count as one, such as
+"Heading + List". Under the stage, **Add after slide 3** adds a slide like
+it after the one on screen, with its words kept, its layout label carried
+over, and its heading ready to type over. **Replace slide 3** gives the
+slide on screen that layout instead, and keeps every word on it: each
+heading, paragraph, list and quote goes into the next place of the same
+kind in the new layout, words still without a place go into any heading,
+paragraph or quote place left over, and whatever has no place at all goes
+at the end of the slide, words as body text and lists and pictures as they
+were. A place the slide had nothing for keeps the layout's own words. The
+slide keeps its id and its place in the deck; only its layout's classes,
+its label and its contents change, and Undo puts it back. Slides are added
+and replaced with these buttons rather than dragged, since a slide's place
+is in the deck's order, not somewhere on the page.
+
+A **slide library** is a hidden element marked `data-slide-library` that
+holds one example of each layout. It is never counted as a slide, by Edit
+mode or by the review overlay, and its examples are offered in **Slides**
+and not taken apart into text styles and components. A slide added from it
+gets the deck's tag and shared classes plus the example's own classes (less
+any like `active`) and its label:
+
+```html
+<div hidden data-slide-library>
+  <section class="slide two-col" data-layout="Two column">
+    <h2>Heading</h2><p>Left</p><p>Right</p>
+  </section>
+</div>
+```
+
+The examples are styled by the page's stylesheet wherever the library sits,
+so a rule scoped to the deck (`.deck .slide`) doesn't reach one outside it.
+Put the library inside the deck's container if its rules are scoped that way.
 A deck's own script may only count a new or deleted slide after **Reload**.
 
 **The panel** docks to the left or the right and has three tabs:
@@ -867,7 +905,7 @@ src/overlay/    reviewing a built site, getting the comments back, and
   editTools.ts      multi-select, framing, inserting, states, measuring
   editorLinks.ts    links that open a file at a line in your own editor
   editDescribe.ts   Describe: changes for an AI tool, with each layer's code
-  editAssets.ts     Insert: the page's own text styles and components, by category
+  editAssets.ts     Insert: a list of the page's own slides, text styles and components, and a stage
   editDeck.ts       slide decks: telling one apart, Add slide and Delete slide
   editVariables.ts  the page's variables: the ◇ on fields and the Variables tab
   changeRequest.ts  a described change request as a note in the vault

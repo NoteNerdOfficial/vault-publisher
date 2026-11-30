@@ -917,6 +917,9 @@ export const OVERLAY_SCRIPT = `(function () {
     var out = [];
     for (var i = 0; i < kids.length; i++) {
       if (kids[i].id === "osp-overlay-host") continue;
+      // A deck's slide library (Edit mode's Insert offers its layouts) is
+      // hidden beside the slides, and is not one of them.
+      if (kids[i].hasAttribute && kids[i].hasAttribute("data-slide-library")) continue;
       out.push(kids[i]);
     }
     return out;

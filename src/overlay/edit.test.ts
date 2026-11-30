@@ -383,6 +383,142 @@ describe("a new slide", () => {
     const plan = planOp(DECK, { op: "slide", at: offsetOf(DECK, "<section id"), like: offsetOf(DECK, "<footer") });
     expect(plan.ok).toBe(false);
   });
+
+  const LIBRARY_DECK = [
+    "<!doctype html>",
+    "<html>",
+    "<body>",
+    "  <main class=\"deck\">",
+    "    <section class=\"slide active\" data-layout=\"Title\">",
+    "      <h1>Hello</h1>",
+    "    </section>",
+    "  </main>",
+    "  <div hidden data-slide-library>",
+    "    <article class=\"slide two-col active\" data-layout=\"Two column\" id=\"tpl\">",
+    "      <h2>Heading</h2>",
+    "      <p>Left</p>",
+    "    </article>",
+    "  </div>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+
+  it("copies a layout from the page's slide library, with its classes and label", () => {
+    const at = offsetOf(LIBRARY_DECK, "<section");
+    const plan = planOp(LIBRARY_DECK, { op: "slide", at, like: offsetOf(LIBRARY_DECK, "<article") });
+    if (!plan.ok) throw new Error(plan.error);
+    const next = applyEdits(LIBRARY_DECK, plan.edits);
+    // The deck's tag, the template's layout class and label, no id or active.
+    expect(next.slice(plan.created!)).toMatch(
+      /^<section class="slide two-col" data-layout="Two column">\n {6}<h2>Heading<\/h2>\n {6}<p>Left<\/p>\n {4}<\/section>/,
+    );
+    expect(plan.slide!.layout).toEqual(["data-layout", "Two column"]);
+    expect(plan.slide!.cls).toBe("slide two-col");
+    // The library itself is left as it was.
+    expect(next).toContain("<article class=\"slide two-col active\" data-layout=\"Two column\" id=\"tpl\">");
+    expect(next.slice(plan.slide!.headingAt).startsWith("<h2>Heading</h2>")).toBe(true);
+  });
+
+  it("keeps a sibling's layout label on its copy", () => {
+    const at = offsetOf(LIBRARY_DECK, "<section");
+    const plan = planOp(LIBRARY_DECK, { op: "slide", at, like: at });
+    if (!plan.ok) throw new Error(plan.error);
+    expect(applyEdits(LIBRARY_DECK, plan.edits).slice(plan.created!)).toMatch(/^<section class="slide" data-layout="Title">/);
+  });
+
+  const REPLACE_DECK = [
+    "<!doctype html>",
+    "<html>",
+    "<body>",
+    "  <main class=\"deck\">",
+    "    <section id=\"one\" class=\"slide active\" data-layout=\"title\">",
+    "      <h1>Quarterly <em>review</em></h1>",
+    "      <p>Where we are.</p>",
+    "      <ul><li>Edit mode</li><li>Covers</li></ul>",
+    "      <img src=\"chart.png\" alt=\"\">",
+    "    </section>",
+    "    <section class=\"slide statement\" data-layout=\"statement\">",
+    "      <h2>One idea.</h2>",
+    "    </section>",
+    "  </main>",
+    "  <div hidden data-slide-library>",
+    "    <section class=\"slide quote\" data-layout=\"quote\">",
+    "      <blockquote>A customer's words.</blockquote>",
+    "      <p>Name, role</p>",
+    "    </section>",
+    "    <section class=\"slide statement\" data-layout=\"statement\">",
+    "      <h2>Say it plainly.</h2>",
+    "      <p>Why.</p>",
+    "    </section>",
+    "    <section class=\"slide\" data-layout=\"two-column\">",
+    "      <h2>Compare</h2>",
+    "      <div class=\"cols\"><div><p>Left</p></div><div><p>Right</p></div></div>",
+    "    </section>",
+    "  </div>",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+
+  function replaced(at: string, like: string): { next: string; plan: Extract<ReturnType<typeof planOp>, { ok: true }> } {
+    const plan = planOp(REPLACE_DECK, { op: "replace-slide", at: offsetOf(REPLACE_DECK, at), like: offsetOf(REPLACE_DECK, like) });
+    if (!plan.ok) throw new Error(plan.error);
+    return { next: applyEdits(REPLACE_DECK, plan.edits), plan };
+  }
+
+  function slideAt(next: string, at: string): string {
+    const start = next.indexOf(at);
+    return next.slice(start, next.indexOf("</section>", start));
+  }
+
+  it("replaces a slide's layout and keeps every word, placing the ones with no place as body text", () => {
+    const { next, plan } = replaced("<section id", "<section class=\"slide quote\"");
+    const slide = slideAt(next, "<section id");
+    // Its own start tag: id and showing state kept, the label and layout class changed.
+    expect(slide.startsWith("<section id=\"one\" class=\"slide active quote\" data-layout=\"quote\">")).toBe(true);
+    // The paragraph went into the paragraph's place; the heading, with nothing
+    // of its kind, into the quote's place, its inline markup and all.
+    expect(slide).toContain("<blockquote>Quarterly <em>review</em></blockquote>");
+    expect(slide).toContain("<p>Where we are.</p>");
+    expect(slide).not.toContain("A customer's words");
+    expect(slide).not.toContain("Name, role");
+    // The list and the picture had no place: kept, at the end.
+    expect(slide).toMatch(/<p>Where we are\.<\/p>\n {6}<ul><li>Edit mode<\/li><li>Covers<\/li><\/ul>\n {6}<img src="chart.png" alt="">/);
+    expect(plan.replaced).toMatchObject({ placed: 2, added: 2, addClasses: ["quote"], removeClasses: [], layout: ["data-layout", "quote"] });
+    // The library is untouched.
+    expect(next).toContain("<blockquote>A customer's words.</blockquote>");
+  });
+
+  it("says where each element of the new contents starts", () => {
+    const { next, plan } = replaced("<section id", "<section class=\"slide quote\"");
+    const tags = plan.replaced!.stamps.map((at) => next.slice(at, at + 4));
+    expect(tags).toEqual(["<blo", "<em>", "<p>W", "<ul>", "<li>", "<li>", "<img"]);
+  });
+
+  it("turns a heading with no place into body text, and keeps the layout's prompts where it had nothing", () => {
+    const { next } = replaced("<section class=\"slide statement\" data-layout=\"statement\">\n      <h2>One", "<section class=\"slide\" data-layout=\"two-column\"");
+    const slide = slideAt(next, "<section class=\"slide\" data-layout=\"two-column\">\n      <h2>One");
+    expect(slide).toContain("<h2>One idea.</h2>");
+    expect(slide).toContain("<p>Left</p>");
+    // The statement class came from the statement layout, so it goes.
+    expect(slide.startsWith("<section class=\"slide\" data-layout=\"two-column\">")).toBe(true);
+  });
+
+  it("refuses a layout that is not the deck's or its library's", () => {
+    const plan = planOp(REPLACE_DECK, { op: "replace-slide", at: offsetOf(REPLACE_DECK, "<section id"), like: offsetOf(REPLACE_DECK, "<main") });
+    expect(plan.ok).toBe(false);
+  });
+
+  it("is a request the route accepts", () => {
+    expect(editRequest({ op: "replace-slide", at: 4, like: 9 })).toEqual({ op: "replace-slide", at: 4, like: 9 });
+    expect(typeof editRequest({ op: "replace-slide", at: 4 })).toBe("string");
+  });
+
+  it("does not copy the library element as a whole", () => {
+    const at = offsetOf(LIBRARY_DECK, "<section");
+    expect(planOp(LIBRARY_DECK, { op: "slide", at, like: offsetOf(LIBRARY_DECK, "<div hidden") }).ok).toBe(false);
+  });
 });
 
 describe("editRequest", () => {
