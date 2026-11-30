@@ -39,6 +39,7 @@ export const EDIT_PANEL = String.raw`
     attach: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10"/><path d="M7 12h10"/><path d="M7 16h6"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
     slide: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 7v6"/><path d="M9 10h6"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+    slideMinus: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M9 10h6"/><path d="M8 21h8"/><path d="M12 17v4"/>',
     minus: '<path d="M5 12h14"/>',
     close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     chev: '<path d="m6 9 6 6 6-6"/>',

@@ -24,6 +24,10 @@
  * that lists its slides once at load only counts the new one after Reload.
  * The page is not reloaded for it, so the edit stays on the undo stack and
  * the deck stays where the user was.
+ *
+ * **Delete slide** is the server's ordinary delete of the slide on screen,
+ * with the deck turned to its neighbour first, so the page is never left
+ * with every slide hidden.
  */
 export const EDIT_DECK = String.raw`
   /* --- slide decks ----------------------------------------------------- */
@@ -193,6 +197,73 @@ export const EDIT_DECK = String.raw`
           ". If the deck's own arrows skip it, Reload.";
         if (retypable(heading)) startText();
         else refresh();
+      },
+    );
+  }
+
+  /*
+   * Deletes the slide on screen and turns the deck to the one after it, or
+   * the one before when it was the last.
+   *
+   * The turn is made before the slide goes, by the same swap Add slide uses:
+   * the neighbour takes the attributes that made this slide the one up, and
+   * this slide takes the neighbour's hidden ones, which is the state it has
+   * to be in when Undo puts it back behind the neighbour. Undo swaps them
+   * again, so the deck lands where it was. A deck is never left with no
+   * slide: the last one stays.
+   */
+  function deleteSlide() {
+    if (busy || editing || unavailable || stale) return;
+    var deck = currentDeck(true);
+    if (!deck) {
+      message = "This page isn't a slide deck: no run of pages with one shown at a time.";
+      return refresh();
+    }
+    var from = deck.shown;
+    if (deck.members.length < 2) {
+      message = "That's the deck's only slide, so it stays.";
+      return refresh();
+    }
+    var why = whyNot(from);
+    if (why) {
+      message = why;
+      return refresh();
+    }
+    var at = deck.members.indexOf(from);
+    var to = deck.members[at + 1] || deck.members[at - 1];
+    var name = label(from);
+    var parent = null;
+    var next = null;
+    act(
+      { op: "delete", at: stampOf(from) },
+      "delete of slide " + name,
+      function (data) {
+        parent = from.parentNode;
+        next = from.nextSibling;
+        quiet(function () {
+          swapDeckState(from, to);
+          // Out of the page before the stamps move, as Delete does: the
+          // removed slide keeps the offsets it had, right again on Undo.
+          from.remove();
+        });
+        remap(data.edits);
+        if (selected && (selected === from || from.contains(selected))) {
+          selected = null;
+          selection = [];
+        }
+        deckSeenAt = 0;
+      },
+      function (back) {
+        remap(back.edits);
+        quiet(function () {
+          parent.insertBefore(from, next && next.parentNode === parent ? next : null);
+          swapDeckState(to, from);
+        });
+        deckSeenAt = 0;
+      },
+      function () {
+        message = "Deleted slide " + name + ". Undo with " + UNDO_KEY + ".";
+        refresh();
       },
     );
   }

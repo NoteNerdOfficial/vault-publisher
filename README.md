@@ -603,8 +603,11 @@ press Esc to go back up. Shift-click adds layers to the selection.
 Right-click opens a menu with the same actions as the bar.
 
 **The bar** under the page has **Edit text**, **Duplicate**, **Hide** and
-**Delete**, then the insert tools and **Insert** (and **Add slide** on a
-slide deck), then **Describe**, **Undo**, **Redo** and **History**.
+**Delete**, then the insert tools and **Insert** (and **Add slide** and
+**Delete slide** on a slide deck), then **Describe**, **Undo**, **Redo** and **History**.
+It keeps clear of the panel. Where there isn't room for it on one line,
+**Edit text**, **Duplicate**, **Hide** and **Delete** show as icons first,
+and after that whole groups of buttons move to a second line together.
 Drag a layer to move it, or to reorder it inside its parent. Hold Alt while
 dragging to drag a copy.
 
@@ -647,8 +650,10 @@ button. **Add slide** writes an empty slide after the one on screen, with
 the same tag and the classes every slide shares (so a class like `active`
 is not copied), and a "New slide" heading at the level the current slide
 uses. The deck turns to it with the heading ready to type over, and Undo
-takes it away again. A deck's own script may only count the new slide after
-**Reload**.
+takes it away again. **Delete slide** removes the slide on screen from the
+file and shows the next one (or the previous one, if it was the last); Undo
+brings it back and returns you to it. A deck's last slide can't be deleted.
+A deck's own script may only count a new or deleted slide after **Reload**.
 
 **The panel** docks to the left or the right and has three tabs:
 
@@ -856,7 +861,7 @@ src/overlay/    reviewing a built site, getting the comments back, and
   editorLinks.ts    links that open a file at a line in your own editor
   editDescribe.ts   Describe: changes for an AI tool, with each layer's code
   editAssets.ts     Insert: the page's own text styles and components, by category
-  editDeck.ts       slide decks: telling one apart, and Add slide
+  editDeck.ts       slide decks: telling one apart, Add slide and Delete slide
   editVariables.ts  the page's variables: the ◇ on fields and the Variables tab
   changeRequest.ts  a described change request as a note in the vault
   lineDiff.ts       the line diff behind Edit mode's Changes view

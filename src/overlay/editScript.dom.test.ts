@@ -1829,3 +1829,87 @@ describe("keys while one of the overlay's own buttons has focus", () => {
     expect(press.defaultPrevented).toBe(true);
   });
 });
+
+describe("deleting a slide", () => {
+  function deck(slides: number, shown: number): void {
+    const parts = ['<main data-osp-src="50" class="deck">'];
+    for (let i = 0; i < slides; i++) {
+      const at = 100 + i * 100;
+      const up = i === shown;
+      parts.push(
+        `<section data-osp-src="${at}" class="slide${up ? " active" : ""}"${up ? "" : " hidden"}><h1 data-osp-src="${at + 30}">S${i}</h1></section>`,
+      );
+    }
+    parts.push("</main>");
+    document.body.innerHTML = parts.join("");
+  }
+
+  function button(word: string): HTMLButtonElement {
+    const found = Array.from(shadow().querySelectorAll<HTMLButtonElement>(".ed-btn")).find(
+      (b) => b.querySelector("span")?.textContent === word,
+    );
+    if (!found) throw new Error("no " + word + " button");
+    return found;
+  }
+
+  function shownTitle(): string {
+    return Array.from(document.querySelectorAll("section"))
+      .filter((s) => !s.hasAttribute("hidden"))
+      .map((s) => s.textContent)
+      .join(",");
+  }
+
+  it("deletes the slide on screen and shows the next one, and Undo puts both back", async () => {
+    deck(3, 1);
+    boot();
+    enter();
+    expect(button("Delete slide").hidden).toBe(false);
+
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 200, end: 300, length: 0 }] } });
+    click(button("Delete slide"));
+    await settle();
+
+    expect(calls[0].body).toMatchObject({ op: "delete", at: 200 });
+    expect(document.querySelectorAll("section")).toHaveLength(2);
+    expect(shownTitle()).toBe("S2");
+    expect(document.querySelectorAll("section")[1].getAttribute("data-osp-src")).toBe("200");
+    expect(document.querySelectorAll("section")[1].className).toBe("slide active");
+    expect(status()).toContain("Deleted slide");
+
+    answers.push({ status: 200, body: { hash: "h0", edits: [{ start: 200, end: 200, length: 100 }] } });
+    key("z", { metaKey: true });
+    await settle();
+    const sections = document.querySelectorAll("section");
+    expect(sections).toHaveLength(3);
+    expect(shownTitle()).toBe("S1");
+    expect(sections[1].className).toBe("slide active");
+    expect(sections[2].hasAttribute("hidden")).toBe(true);
+    expect(sections[2].getAttribute("data-osp-src")).toBe("300");
+  });
+
+  it("shows the one before when the last slide goes", async () => {
+    deck(3, 2);
+    boot();
+    enter();
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 300, end: 400, length: 0 }] } });
+    click(button("Delete slide"));
+    await settle();
+    expect(calls[0].body).toMatchObject({ op: "delete", at: 300 });
+    expect(shownTitle()).toBe("S1");
+  });
+
+  it("keeps a deck's last slide", async () => {
+    // One shown and one hidden is still a deck; delete one, and the other stays.
+    deck(2, 0);
+    boot();
+    enter();
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [{ start: 100, end: 200, length: 0 }] } });
+    click(button("Delete slide"));
+    await settle();
+    expect(document.querySelectorAll("section")).toHaveLength(1);
+    // With one slide left this is no deck any more, so nothing more is sent.
+    click(button("Delete slide"));
+    await settle();
+    expect(calls).toHaveLength(1);
+  });
+});

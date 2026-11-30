@@ -2508,6 +2508,9 @@ ${EDIT_ASSETS}
     var slideBtn = barButton("slide", "Add slide", "Add an empty slide after this one, styled like the deck's others", addSlide);
     slideBtn.classList.add("ed-quiet", "ed-tool");
     slideBtn.hidden = true;
+    var unslideBtn = barButton("slideMinus", "Delete slide", "Delete the slide on screen from the file, and show the next one", deleteSlide);
+    unslideBtn.classList.add("ed-quiet", "ed-tool");
+    unslideBtn.hidden = true;
     var historyBtn = barButton("history", "History", "History: every edit this session, with Undo to here", showHistory);
     var describeBtn = barButton("describe", "Describe", "Describe a change here for an AI coding tool, with the code behind it (/)", openDescribe);
     describeBtn.classList.add("ed-describe-btn");
@@ -2520,23 +2523,26 @@ ${EDIT_ASSETS}
     [undoBtn, redoBtn, historyBtn].forEach(function (b) {
       b.classList.add("ed-quiet");
     });
-    actions.appendChild(textBtn);
-    actions.appendChild(copyBtn);
-    actions.appendChild(hideBtn);
-    actions.appendChild(deleteBtn);
-    actions.appendChild(el("span", "ed-gap"));
-    ["frame", "rect", "text", "image"].forEach(function (kind) {
-      actions.appendChild(tools[kind]);
-    });
-    actions.appendChild(moreBtn);
-    actions.appendChild(slideBtn);
-    actions.appendChild(el("span", "ed-gap"));
-    actions.appendChild(describeBtn);
-    actions.appendChild(el("span", "ed-gap"));
-    actions.appendChild(undoBtn);
-    actions.appendChild(redoBtn);
-    actions.appendChild(historyBtn);
-    actions.appendChild(reloadBtn);
+    /*
+     * The bar's buttons in four groups that wrap whole: what to do to the
+     * selection, what to add, Describe, and the history. Wrapping button by
+     * button left one stranded on a row of its own (History, under a narrow
+     * pane), and a divider could end a row with nothing after it. Groups
+     * keep their buttons together, and the dividers are drawn between
+     * groups on the same row only; see \`fitBar\`.
+     */
+    function group(name, buttons) {
+      var g = el("div", "ed-group ed-group-" + name);
+      buttons.forEach(function (b) {
+        g.appendChild(b);
+      });
+      actions.appendChild(g);
+      return g;
+    }
+    group("edit", [textBtn, copyBtn, hideBtn, deleteBtn]);
+    group("add", [tools.frame, tools.rect, tools.text, tools.image, moreBtn, slideBtn, unslideBtn]);
+    group("describe", [describeBtn]);
+    group("history", [undoBtn, redoBtn, historyBtn, reloadBtn]);
     var insertMenu = el("div", "ed-menu ed-insert");
     insertMenu.hidden = true;
     bar.appendChild(crumbs);
@@ -2571,7 +2577,9 @@ ${EDIT_ASSETS}
       copyBtn: copyBtn,
       tools: tools,
       moreBtn: moreBtn,
+      actions: actions,
       slideBtn: slideBtn,
+      unslideBtn: unslideBtn,
       historyBtn: historyBtn,
       describeBtn: describeBtn,
       describe: describe,
@@ -2906,12 +2914,64 @@ ${EDIT_ASSETS}
     if (!next) refresh();
   }
 
+  /*
+   * Fits the bar's buttons to the room there is.
+   *
+   * First the whole bar with its words. Where that needs a second row, the
+   * selection's four worded buttons drop their words for icons (the title
+   * still names each one), which is usually the difference. Only then does
+   * a group move to the next row, and it moves whole. A group that starts a
+   * row loses its divider, which would otherwise hang off the row's edge.
+   */
+  function fitBar() {
+    var bar = ui.bar;
+    var groups = Array.prototype.filter.call(ui.actions.children, function (g) {
+      return g.offsetWidth > 0;
+    });
+    function wraps() {
+      for (var i = 1; i < groups.length; i++) {
+        if (groups[i].offsetTop > groups[0].offsetTop + 2) return true;
+      }
+      return false;
+    }
+    for (var i = 0; i < groups.length; i++) groups[i].removeAttribute("data-row-start");
+    bar.removeAttribute("data-compact");
+    if (wraps()) bar.setAttribute("data-compact", "");
+    var top = null;
+    for (var j = 0; j < groups.length; j++) {
+      var at = groups[j].offsetTop;
+      if (top === null || at > top + 2) groups[j].setAttribute("data-row-start", "");
+      top = top === null ? at : Math.max(top, at);
+    }
+  }
+
+  /*
+   * The stretch of the window the bar may use: all of it, less the docked
+   * panel where the panel is showing. Measured rather than asked, so a
+   * panel on either side, being moved, or stepped aside with Cmd-backslash
+   * is read as it is on screen. The bar ran under the panel before, which
+   * hid its last buttons behind the Design tab in a narrow pane.
+   */
+  function barRoom() {
+    var room = { left: 8, right: hostWin.innerWidth - 8 };
+    var root = ui.panel && ui.panel.root;
+    var r = root && !root.hidden && root.offsetWidth ? root.getBoundingClientRect() : null;
+    if (r && r.width) {
+      if (r.left + r.width / 2 > hostWin.innerWidth / 2) room.right = Math.min(room.right, r.left - 8);
+      else room.left = Math.max(room.left, r.right + 8);
+    }
+    return room;
+  }
+
   function placeBar() {
     var notch = host.notch && host.notch.getBoundingClientRect();
     var bar = ui.bar;
+    var room = barRoom();
+    bar.style.maxWidth = Math.max(240, Math.min(860, room.right - room.left)) + "px";
+    if (!bar.hidden) fitBar();
     var width = bar.offsetWidth;
     var center = notch ? notch.left + notch.width / 2 : hostWin.innerWidth / 2;
-    var left = Math.max(8, Math.min(hostWin.innerWidth - width - 8, center - width / 2));
+    var left = Math.max(room.left, Math.min(room.right - width, center - width / 2));
     bar.style.left = left + "px";
     if (notch && notch.top < hostWin.innerHeight / 2) {
       bar.style.top = notch.bottom + 8 + "px";
@@ -3026,8 +3086,11 @@ ${EDIT_ASSETS}
       ui.tools[kind].toggleAttribute("data-armed", !!placing && placing.kind === kind);
     }
     ui.moreBtn.disabled = !canInsert;
-    ui.slideBtn.hidden = !currentDeck();
+    var deckNow = currentDeck();
+    ui.slideBtn.hidden = !deckNow;
     ui.slideBtn.disabled = !canInsert;
+    ui.unslideBtn.hidden = !deckNow;
+    ui.unslideBtn.disabled = !canInsert || !deckNow || deckNow.members.length < 2;
     // Open, Insert looks pressed like any button with a pop-up; blue is for a tool being placed.
     ui.moreBtn.toggleAttribute("data-armed", !!placing && !placing.drag && MORE.indexOf(placing.kind) >= 0);
     if (assetsOpen) ui.moreBtn.setAttribute("aria-expanded", "true");
@@ -3278,8 +3341,18 @@ export const EDIT_CSS = `
 .osp-overlay .ed-crumb[data-current] { color: var(--co-fg); font-weight: 600; }
 .osp-overlay .ed-status { color: var(--co-fg-2); max-width: 600px; font-size: 12px; }
 .osp-overlay .ed-status[data-warn] { color: var(--co-ink); }
-.osp-overlay .ed-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.osp-overlay .ed-gap { width: 1px; height: 18px; margin: 0 4px; background: var(--co-line); }
+.osp-overlay .ed-actions { display: flex; flex-wrap: wrap; align-items: center; row-gap: 6px; }
+/* Groups wrap whole, and the divider before one is only drawn on the row it shares. */
+.osp-overlay .ed-group { display: flex; flex: none; align-items: center; gap: 4px; }
+.osp-overlay .ed-group + .ed-group { position: relative; margin-left: 8px; padding-left: 9px; }
+.osp-overlay .ed-group + .ed-group::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 1px; height: 18px; margin-top: -9px; background: var(--co-line);
+}
+.osp-overlay .ed-group + .ed-group[data-row-start] { margin-left: 0; padding-left: 0; }
+.osp-overlay .ed-group + .ed-group[data-row-start]::before { display: none; }
+/* Short of room: the selection's worded buttons become icons, as the tools are. */
+.osp-overlay .ed-bar[data-compact] .ed-group-edit .ed-btn { border-color: transparent; padding: 0 8px; }
+.osp-overlay .ed-bar[data-compact] .ed-group-edit .ed-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .osp-overlay .ed-btn {
   all: unset; cursor: pointer; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px;
   height: 28px; padding: 0 10px; border-radius: 8px; white-space: nowrap;
