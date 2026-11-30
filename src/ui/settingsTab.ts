@@ -1122,7 +1122,9 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
           this.display();
         }),
       );
-    this.scopeWatchers.push(() => htmlFiles.setDesc(this.describeHtmlFiles()));
+    this.scopeWatchers.push(() => {
+      void htmlFiles.setDesc(this.describeHtmlFiles());
+    });
 
     // The field is a path, but the useful half is the answer: this says
     // which note the front page is actually going to be, including when the
@@ -1146,7 +1148,9 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
           .setTooltip("Check which note this resolves to")
           .onClick(() => this.display()),
       );
-    this.scopeWatchers.push(() => homepage.setDesc(this.describeHome()));
+    this.scopeWatchers.push(() => {
+      void homepage.setDesc(this.describeHome());
+    });
 
     new Setting(root)
       .setName("Date property")
