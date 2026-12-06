@@ -25,6 +25,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.0",
+    title: "Publish more than one thing to one site",
+    lede:
+      "Your vault and your prototypes can share one GitHub Pages site, each in its own folder, " +
+      "and each published on its own: updating a prototype no longer rebuilds the vault.",
+    points: [
+      {
+        title: "Site folder",
+        text: "Put the vault in a folder of its site, such as notes, instead of at the root. The address it will have is shown as you type.",
+      },
+      {
+        title: "Extra publishes",
+        text: "Send a vault folder, such as a prototype's build, as it is to its own folder of the site. Each one gets a command and an upload button, and the vault's own build leaves it out and links to it there.",
+      },
+      {
+        title: "Nothing replaced without asking",
+        text: "A publish only changes its own folder. Move one, and it asks before replacing files another publish put there, and offers to remove the copy it left behind.",
+      },
+      {
+        title: "To try it",
+        text: "Open Settings, then GitHub, and add a row under Extra publishes. To keep a prototype's current address, give it the folder it is published at now.",
+      },
+    ],
+    link: {
+      text: "Read how it works",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#publishing-more-than-one-thing-to-one-site",
+    },
+  },
+  {
     version: "0.3.0",
     title: "Build with your page's own pieces",
     lede:
