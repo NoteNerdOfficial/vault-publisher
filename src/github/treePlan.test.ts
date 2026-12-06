@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findClaims, normalizeArea, planArea } from "./treePlan";
+import { findClaims, findPublishes, normalizeArea, planArea } from "./treePlan";
 
 const M = ".vault-publisher-manifest.json";
 
@@ -72,5 +72,34 @@ describe("planArea", () => {
   it("does not treat a sibling folder with a shared prefix as inside", () => {
     const plan = planArea(["co/a.js", "cool/b.js"], "co", []);
     expect(plan.deletions).toEqual(["co/a.js"]);
+  });
+});
+
+describe("planArea, a folder that is not yet this publish's", () => {
+  it("refuses files already there with no manifest of its own", () => {
+    // The root site publishes into assets/; a folder publish to assets/
+    // would otherwise delete them.
+    const plan = planArea([M, "assets/site.css", "assets/site.js"], "assets", ["assets/new.js"]);
+    expect(plan.foreign).toEqual(["assets/site.css", "assets/site.js"]);
+  });
+
+  it("accepts an empty folder, which is the first publish", () => {
+    expect(planArea([M, "index.html"], "notes", ["notes/index.html"]).foreign).toEqual([]);
+  });
+
+  it("accepts a folder it already owns", () => {
+    const plan = planArea([`notes/${M}`, "notes/old.html"], "notes", ["notes/index.html"]);
+    expect(plan.foreign).toEqual([]);
+    expect(plan.deletions).toEqual([`notes/${M}`, "notes/old.html"]);
+  });
+
+  it("never applies to the root", () => {
+    expect(planArea(["hand-made.html"], "", ["index.html"]).foreign).toEqual([]);
+  });
+});
+
+describe("findPublishes", () => {
+  it("lists every claimed folder, the root as empty", () => {
+    expect(findPublishes([`co/${M}`, M, "x.html", `a/b/${M}`])).toEqual(["", "a/b", "co"]);
   });
 });

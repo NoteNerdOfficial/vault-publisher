@@ -2,7 +2,7 @@ import type { SharedIssue } from "../overlay/shared";
 import { requestUrl, RequestUrlResponse } from "obsidian";
 import { bodyText, describeNotJson, jsonBody } from "../platform/response";
 import { encodeUrlPath } from "../publish/urls";
-import { inArea, isWithin, normalizeArea, planArea } from "./treePlan";
+import { findPublishes, inArea, isWithin, normalizeArea, planArea, type AreaPlan } from "./treePlan";
 
 /**
  * Pushing a built site to GitHub without git, and without Actions.
@@ -356,6 +356,16 @@ export class GitHubClient {
      * tip. */
     expectedHeadSha?: string | null;
     /**
+     * For a publish into a folder: make sure the branch has a `.nojekyll` at
+     * its root, which is the only place Pages reads it.
+     *
+     * Added only when the branch holds nothing outside this area. Anything
+     * else at the root is somebody else's site, and if it has no
+     * `.nojekyll` it may be a Jekyll site on purpose, which one file would
+     * quietly stop building. That case is reported as `"missing"` instead.
+     */
+    ensureRootNojekyll?: boolean;
+    /**
      * Called as each file's content is uploaded.
      *
      * A publish of a whole vault uploads one blob per changed file, in order,
@@ -386,7 +396,11 @@ export class GitHubClient {
     // refusal costs nothing.
     const written = files.map((file) => inArea(area, file.path));
     let baseTree: string | null = null;
-    let plan = { deletions: [] as string[], claims: [] as string[], intrusions: [] as string[] };
+    let plan: AreaPlan = { deletions: [], claims: [], intrusions: [], foreign: [] };
+    let otherPublishes: string[] = [];
+    // Only for a folder: a publish at the root writes its own `.nojekyll`.
+    const wantsNojekyll = Boolean(options.ensureRootNojekyll && area);
+    let nojekyll: CommitResult["nojekyll"] = wantsNojekyll ? "added" : undefined;
     if (headSha) {
       const listing = await this.listTree(headSha);
       if (listing.truncated) {
@@ -397,7 +411,25 @@ export class GitHubClient {
         );
       }
       baseTree = listing.treeSha;
-      plan = planArea(listing.blobs.keys(), area, written);
+      const paths = [...listing.blobs.keys()];
+      plan = planArea(paths, area, written);
+      otherPublishes = findPublishes(paths).filter((folder) => !isWithin(folder, area));
+      if (wantsNojekyll) {
+        nojekyll = listing.blobs.has(".nojekyll")
+          ? "present"
+          : paths.some((path) => !isWithin(path, area))
+            ? "missing"
+            : "added";
+      }
+      if (plan.foreign.length) {
+        const shown = plan.foreign.slice(0, 5).join(", ");
+        const more = plan.foreign.length > 5 ? `, and ${plan.foreign.length - 5} more` : "";
+        throw new Error(
+          `${area}/ already holds ${plan.foreign.length} file(s) that no publish ` +
+            `to ${area}/ put there (${shown}${more}), and publishing there would ` +
+            "delete them. Choose another site folder. Nothing was committed.",
+        );
+      }
       if (plan.intrusions.length) {
         const { claims, intrusions } = plan;
         const owners = claims
@@ -431,6 +463,9 @@ export class GitHubClient {
           ? await this.createTextBlob(file.content)
           : await this.createBlob(file.content);
       tree.push({ path, mode: FILE_MODE, type: "blob", sha });
+    }
+    if (nojekyll === "added") {
+      tree.push({ path: ".nojekyll", mode: FILE_MODE, type: "blob", sha: await this.createTextBlob("") });
     }
     // A null sha is how the trees API deletes a path from the base tree.
     for (const path of plan.deletions) {
@@ -468,6 +503,8 @@ export class GitHubClient {
       previousSha: headSha,
       deleted: plan.deletions.length,
       leftAlone: plan.claims,
+      otherPublishes,
+      ...(nojekyll ? { nojekyll } : {}),
     };
   }
 
@@ -648,6 +685,14 @@ export interface CommitResult {
   deleted: number;
   /** Folders inside the area that another publish owns, which were kept. */
   leftAlone: string[];
+  /**
+   * Every other publish on the branch outside this area, `""` for the root.
+   * Not touched; said so that a site folder changed in settings does not
+   * leave the old copy behind unnoticed.
+   */
+  otherPublishes: string[];
+  /** What became of `.nojekyll` at the root, when `ensureRootNojekyll` asked. */
+  nojekyll?: "present" | "added" | "missing";
 }
 
 interface TreeListing {

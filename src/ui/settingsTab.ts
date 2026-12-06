@@ -22,6 +22,8 @@ import {
   tidyPath,
 } from "../publish/wholeFolders";
 import { normalizeCustomCssPath } from "../publish/customCss";
+import { pagesAddress } from "../publish/siteFolder";
+import { normalizeArea } from "../github/treePlan";
 import {
   DEFAULT_OUTPUT_FOLDERS,
   isBuildOutput,
@@ -260,6 +262,8 @@ export interface SettingsHost {
       owner: string;
       repo: string;
       branch: string;
+      /** Folder of the site the vault goes into, `""` for the root. */
+      siteFolder: string;
       token: string;
       private: boolean;
     };
@@ -990,6 +994,49 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
             await this.host.saveSettings();
           }),
       );
+
+    /*
+     * Where on the site the vault goes. Blank is the root, which is where
+     * every site already published is. The address is worked out here and
+     * shown as it is typed, so a folder is read as a URL before anything is
+     * published to it.
+     */
+    const siteFolder = new Setting(root)
+      .setName("Site folder")
+      .setDesc(
+        "Leave blank to publish at the root of the site. A folder name, such " +
+          "as notes, publishes the vault there instead, and a publish only " +
+          "ever replaces its own folder: the rest of the site is left as it is.",
+      );
+    const address = siteFolder.descEl.createDiv({ cls: "osp-settings-address" });
+    const showAddress = () => {
+      let folder: string;
+      try {
+        folder = normalizeArea(github.siteFolder);
+      } catch (error) {
+        address.setText(error instanceof Error ? error.message : String(error));
+        return;
+      }
+      const url = pagesAddress({
+        apiBase: github.apiBase,
+        owner: github.owner,
+        repo: github.repo,
+        domain: this.host.settings.site.customDomain,
+        folder,
+      });
+      address.setText(url ? `Published at ${url}` : "");
+    };
+    siteFolder.addText((text) =>
+      text
+        .setPlaceholder("blank for the root")
+        .setValue(github.siteFolder)
+        .onChange(async (value) => {
+          github.siteFolder = value.trim();
+          showAddress();
+          await this.host.saveSettings();
+        }),
+    );
+    showAddress();
 
     new Setting(root)
       .setName("Custom domain")

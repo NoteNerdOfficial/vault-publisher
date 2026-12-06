@@ -518,6 +518,77 @@ describe("commitFiles areas", () => {
     expect(listings).toHaveLength(1);
   });
 
+  it("refuses a folder that holds files no publish there put in, before sending anything", async () => {
+    const http = areaHttp({ ".vault-publisher-manifest.json": "m", "assets/site.css": "c" });
+    restore = http.restore;
+
+    const error = await client()
+      .commitFiles({
+        branch: "gh-pages",
+        message: "m",
+        area: "assets",
+        files: [{ path: "index.html", content: "<p>x</p>" }],
+      })
+      .catch((e: unknown) => e);
+
+    expect((error as Error).message).toContain("assets/site.css");
+    expect((error as Error).message).toContain("Nothing was committed");
+    expect(http.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("names the other publishes on the branch", async () => {
+    const http = areaHttp();
+    restore = http.restore;
+
+    const result = await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      area: "notes",
+      files: [{ path: "index.html", content: "<p>n</p>" }],
+    });
+
+    expect(result.otherPublishes).toEqual(["", "checkout"]);
+  });
+
+  describe("a root .nojekyll for a folder publish", () => {
+    const publish = (files: Record<string, string>, area = "notes") => {
+      const http = areaHttp(files);
+      restore = http.restore;
+      return client()
+        .commitFiles({
+          branch: "gh-pages",
+          message: "m",
+          area,
+          ensureRootNojekyll: true,
+          files: [{ path: "index.html", content: "<p>n</p>" }],
+        })
+        .then((result) => ({ result, http }));
+    };
+
+    it("adds one when the branch holds nothing else", async () => {
+      const { result, http } = await publish({ "notes/.vault-publisher-manifest.json": "m" });
+      expect(result.nojekyll).toBe("added");
+      expect(written(http.calls)).toContain(".nojekyll");
+    });
+
+    it("leaves one that is there", async () => {
+      const { result, http } = await publish({ ".nojekyll": "e", "index.html": "i" });
+      expect(result.nojekyll).toBe("present");
+      expect(written(http.calls)).not.toContain(".nojekyll");
+    });
+
+    it("does not add one to somebody else's site, and says so", async () => {
+      const { result, http } = await publish({ "index.html": "i", "_config.yml": "j" });
+      expect(result.nojekyll).toBe("missing");
+      expect(written(http.calls)).not.toContain(".nojekyll");
+    });
+
+    it("does nothing for a publish at the root", async () => {
+      const { result } = await publish({}, "");
+      expect(result.nojekyll).toBeUndefined();
+    });
+  });
+
   it("lists an area's blobs relative to the area", async () => {
     const http = areaHttp();
     restore = http.restore;

@@ -127,7 +127,9 @@ import {
   probeBackgroundThrottling,
   suspendBackgroundThrottling,
 } from "./platform/backgroundThrottling";
-import { GITHUB_COM_API, GitHubClient, GitHubError } from "./github/client";
+import { GITHUB_COM_API, GitHubClient, GitHubError, type PagesInfo } from "./github/client";
+import { inArea, normalizeArea } from "./github/treePlan";
+import { dropRootOnlyFiles } from "./publish/siteFolder";
 import { registerCaptureView } from "./render/basesCaptureView";
 import { WhatsNewModal, latestRelease, releaseToShow } from "./ui/whatsNew";
 
@@ -341,6 +343,12 @@ interface Settings {
     owner: string;
     repo: string;
     branch: string;
+    /**
+     * The folder of the site the vault is published into, `""` for the
+     * root. A publish replaces only this folder: everything else on the
+     * branch is left as it is.
+     */
+    siteFolder: string;
     token: string;
     /** Pages cannot serve a private repository on a free plan. */
     private: boolean;
@@ -432,6 +440,9 @@ const DEFAULT_SETTINGS: Settings = {
     owner: "",
     repo: "",
     branch: "gh-pages",
+    // The root, which is where every site published before this setting
+    // existed already is.
+    siteFolder: "",
     token: "",
     private: false,
   },
@@ -2251,6 +2262,16 @@ export default class VaultPublisherPlugin extends Plugin {
       );
       return;
     }
+    let area: string;
+    try {
+      area = normalizeArea(github.siteFolder);
+    } catch (e) {
+      new Notice(
+        `Vault Publisher: ${e instanceof Error ? e.message : String(e)} Check the site folder in settings.`,
+        8000,
+      );
+      return;
+    }
 
     const client = new GitHubClient({
       apiBase: github.apiBase,
@@ -2382,6 +2403,19 @@ export default class VaultPublisherPlugin extends Plugin {
         say(
           `locked ${locked.pages} pages and ${locked.assets} attachments behind a password`,
         );
+      }
+
+      // A site in a folder leaves the root's files to the root. After the
+      // lock, which passes these through untouched.
+      if (area) {
+        say(`publishing into ${area}/ of the site`);
+        const dropped = dropRootOnlyFiles(result.files);
+        if (dropped.includes("CNAME")) {
+          say(
+            `custom domain not written: only a publish at the root of the site ` +
+              `sets it, and this one is in ${area}/`,
+          );
+        }
       }
 
       /*
@@ -2605,8 +2639,8 @@ export default class VaultPublisherPlugin extends Plugin {
       const baseSha = await client.getRef(github.branch);
 
       const [previousRaw, existingBlobs] = await Promise.all([
-        client.readFile(github.branch, MANIFEST_PATH),
-        client.getTreeBlobs(github.branch),
+        client.readFile(github.branch, inArea(area, MANIFEST_PATH)),
+        client.getTreeBlobs(github.branch, area),
       ]);
       const previous = parseManifest(previousRaw);
 
@@ -2651,6 +2685,8 @@ export default class VaultPublisherPlugin extends Plugin {
         branch: github.branch,
         message: `Publish ${result.pages.length} pages from Obsidian`,
         files,
+        area,
+        ensureRootNojekyll: Boolean(area),
         expectedHeadSha: baseSha,
         // One request per changed file, so a whole-vault publish is a few
         // hundred of them. Said through `progress` rather than `say`, which
@@ -2669,10 +2705,34 @@ export default class VaultPublisherPlugin extends Plugin {
         );
       }
 
-      const pages = await client.enablePages(github.branch);
-      say(`pages: ${pages.html_url ?? pages.url} (${pages.status ?? "building"})`);
+      // Anything else on the branch, named so that a site folder changed in
+      // settings does not leave the old copy behind unnoticed.
+      const others = commit.otherPublishes.filter((folder) => folder !== area);
+      if (others.length) {
+        say(
+          `also on ${github.branch}, not touched: ` +
+            others.map((folder) => (folder ? `${folder}/` : "/ (the root)")).join(", "),
+        );
+      }
+      if (commit.nojekyll === "added") say("added .nojekyll at the root of the branch");
+      if (commit.nojekyll === "missing") {
+        say(
+          "WARNING: the root of the site has no .nojekyll, so Pages builds it with " +
+            "Jekyll, which does not serve files or folders whose names start " +
+            `with an underscore -- in ${area}/ as anywhere else`,
+        );
+      }
 
-      log.push(`\nSite URL: ${pages.html_url ?? "(see repo settings)"}`);
+      const pages = area
+        ? await this.pagesForFolder(client, github.branch, say)
+        : await client.enablePages(github.branch);
+      if (pages) {
+        say(`pages: ${pages.html_url ?? pages.url} (${pages.status ?? "building"})`);
+      }
+      const siteUrl = pages?.html_url
+        ? `${pages.html_url.replace(/\/*$/, "/")}${area ? `${area}/` : ""}`
+        : "(see repo settings)";
+      log.push(`\nSite URL: ${siteUrl}`);
     } catch (e) {
       // The one failure with a specific remedy: nothing was committed, and
       // publishing again rebuilds against what is now on the branch.
@@ -2693,6 +2753,46 @@ export default class VaultPublisherPlugin extends Plugin {
     }
 
     await this.writePublishLog(log);
+  }
+
+  /**
+   * Pages, for a publish into a folder of the site.
+   *
+   * Turned on when it is not set up at all, because then nothing else on
+   * the branch has a say. Never re-pointed: Pages serving another branch or
+   * folder is a decision about the whole site, which is not this publish's
+   * to make, so it is reported instead. Nothing here throws: by now the
+   * files are committed, and a publish that succeeded must not read as one
+   * that failed (see `enablePages`).
+   */
+  private async pagesForFolder(
+    client: GitHubClient,
+    branch: string,
+    say: (line: string) => void,
+  ): Promise<PagesInfo | null> {
+    try {
+      const live = await client.getPages();
+      const source = live.source;
+      if (source && (source.branch !== branch || source.path !== "/")) {
+        say(
+          `WARNING: Pages serves ${source.branch}${source.path === "/" ? "" : ` ${source.path}`}, ` +
+            `not ${branch}, so this folder is committed but not on the site. ` +
+            "Change it in the repository's Pages settings.",
+        );
+      }
+      return live;
+    } catch (e) {
+      if (!(e instanceof GitHubError && e.status === 404)) {
+        say(`WARNING: could not read the Pages settings: ${e instanceof Error ? e.message : String(e)}`);
+        return null;
+      }
+    }
+    try {
+      return await client.enablePages(branch);
+    } catch (e) {
+      say(`WARNING: could not turn on Pages: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
   }
 
   private async writePublishLog(log: string[]): Promise<void> {

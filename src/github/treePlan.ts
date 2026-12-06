@@ -88,11 +88,33 @@ function outermost(folders: string[]): string[] {
   return kept.sort();
 }
 
+/**
+ * Every folder on the branch that a publish has claimed, `""` for the root,
+ * sorted. Used to say what else lives on a branch, not to decide anything.
+ */
+export function findPublishes(paths: Iterable<string>): string[] {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    const folder = manifestFolder(path);
+    if (folder !== null) folders.add(folder);
+  }
+  return [...folders].sort();
+}
+
 export interface AreaPlan {
   /** Branch paths to delete: in the area, unclaimed, and not in this build. */
   deletions: string[];
   /** Folders inside the area that belong to another publish, left alone. */
   claims: string[];
+  /**
+   * Files already in a folder area that no publish of this folder put there:
+   * the folder holds files but no manifest of its own. Not empty means the
+   * commit must not happen, because those files are somebody else's -- most
+   * often the root site's own, when the folder is one the root publishes
+   * into, like `assets`. Always empty for the root, whose rule has not
+   * changed: it owns whatever is not claimed.
+   */
+  foreign: string[];
   /**
    * Branch paths this build would write inside another publish's folder.
    * Not empty means the commit must not happen: writing them would replace
@@ -125,5 +147,11 @@ export function planArea(
     .filter((path) => isWithin(path, area) && !claimed(path) && !writtenSet.has(path))
     .sort();
 
-  return { deletions, claims, intrusions };
+  const ownManifest = inArea(area, MANIFEST_PATH);
+  const foreign =
+    area && !existingPaths.includes(ownManifest)
+      ? existingPaths.filter((path) => isWithin(path, area) && !claimed(path)).sort()
+      : [];
+
+  return { deletions, claims, intrusions, foreign };
 }
