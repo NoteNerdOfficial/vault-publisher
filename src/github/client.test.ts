@@ -46,6 +46,29 @@ function fakeHttp(
   return { calls, restore };
 }
 
+/**
+ * Answers the three reads a commit makes of a branch: its ref, the tip
+ * commit, and that commit's tree listing. `files` is what the branch holds,
+ * path to blob sha.
+ */
+function branchGet(
+  call: Call,
+  head: string,
+  files: Record<string, string> = {},
+  truncated = false,
+) {
+  if (call.url.includes("/git/commits/")) return { json: { tree: { sha: `tree-of-${head}` } } };
+  if (call.url.includes("/git/trees/")) {
+    return {
+      json: {
+        tree: Object.entries(files).map(([path, sha]) => ({ path, type: "blob", sha })),
+        truncated,
+      },
+    };
+  }
+  return { json: { object: { sha: head } } };
+}
+
 let restore: (() => void) | null = null;
 afterEach(() => {
   restore?.();
@@ -157,7 +180,7 @@ describe("commitFiles head check", () => {
 
   it("accepts a branch that has not moved", async () => {
     const http = fakeHttp((call) => {
-      if (call.method === "GET") return { json: { object: { sha: "same" } } };
+      if (call.method === "GET") return branchGet(call, "same");
       if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
       if (call.url.includes("/git/commits")) return { json: { sha: "commit1" } };
       return { json: {} };
@@ -177,7 +200,7 @@ describe("commitFiles head check", () => {
 
   it("does not check at all when no expectation is given", async () => {
     const http = fakeHttp((call) => {
-      if (call.method === "GET") return { json: { object: { sha: "anything" } } };
+      if (call.method === "GET") return branchGet(call, "anything");
       if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
       if (call.url.includes("/git/commits")) return { json: { sha: "commit1" } };
       return { json: {} };
@@ -208,7 +231,7 @@ describe("commitFiles uploads", () => {
   /** Records every blob posted and answers with a predictable sha. */
   function blobHttp() {
     return fakeHttp((call) => {
-      if (call.method === "GET") return { json: { object: { sha: "head" } } };
+      if (call.method === "GET") return branchGet(call, "head");
       if (call.url.includes("/git/blobs")) {
         const body = call.body as { content: string; encoding: string };
         return { json: { sha: `blob-${body.encoding}-${body.content.length}` } };
@@ -243,7 +266,7 @@ describe("commitFiles uploads", () => {
 
     // The tree is the thing that must stay small, so nothing may carry
     // content into it.
-    const tree = http.calls.find((c) => c.url.includes("/git/trees"));
+    const tree = http.calls.find((c) => c.method === "POST" && c.url.includes("/git/trees"));
     const entries = (tree?.body as { tree: Record<string, unknown>[] }).tree;
     expect(entries).toHaveLength(2);
     for (const entry of entries) {
@@ -286,10 +309,10 @@ describe("commitFiles uploads", () => {
 
     const blobs = http.calls.filter((c) => c.url.includes("/git/blobs"));
     expect(blobs).toHaveLength(1);
-    const tree = http.calls.find((c) => c.url.includes("/git/trees"));
+    const tree = http.calls.find((c) => c.method === "POST" && c.url.includes("/git/trees"));
     const entries = (tree?.body as { tree: { path: string; sha: string }[] }).tree;
     expect(entries.find((e) => e.path === "a.html")?.sha).toBe("kept");
-    // The tree stays complete either way: a file absent from it is deleted.
+    // Named either way: what changes between the two is only the upload.
     expect(entries).toHaveLength(2);
   });
 
@@ -314,6 +337,197 @@ describe("commitFiles uploads", () => {
     expect(seen).toEqual([
       [0, 2, "one.html"],
       [1, 2, "two.html"],
+    ]);
+  });
+});
+
+/**
+ * Two publishes on one branch, each owning its own folder of the site.
+ *
+ * The commit is made on top of the current tree, so what it names is what
+ * changes: the files written, and deletions inside its own area. A folder
+ * another publish has claimed with its manifest is neither deleted nor
+ * written into.
+ */
+describe("commitFiles areas", () => {
+  const ON_BRANCH = {
+    "index.html": "s-index",
+    "old-note.html": "s-old",
+    ".vault-publisher-manifest.json": "s-root-manifest",
+    "checkout/index.html": "s-co-index",
+    "checkout/app.js": "s-co-app",
+    "checkout/stale.js": "s-co-stale",
+    "checkout/.vault-publisher-manifest.json": "s-co-manifest",
+  };
+
+  function areaHttp(files: Record<string, string> = ON_BRANCH, truncated = false) {
+    return fakeHttp((call) => {
+      if (call.method === "GET") return branchGet(call, "head", files, truncated);
+      if (call.url.includes("/git/blobs")) return { json: { sha: "new-blob" } };
+      if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
+      if (call.url.includes("/git/commits")) return { json: { sha: "commit1" } };
+      return { json: {} };
+    });
+  }
+
+  function treeBody(calls: Call[]) {
+    const post = calls.find((c) => c.method === "POST" && c.url.includes("/git/trees"));
+    return post?.body as {
+      base_tree?: string;
+      tree: { path: string; sha: string | null }[];
+    };
+  }
+
+  const deleted = (calls: Call[]) =>
+    treeBody(calls).tree.filter((e) => e.sha === null).map((e) => e.path).sort();
+  const written = (calls: Call[]) =>
+    treeBody(calls).tree.filter((e) => e.sha !== null).map((e) => e.path).sort();
+
+  it("a root publish keeps a folder another publish claimed", async () => {
+    const http = areaHttp();
+    restore = http.restore;
+
+    const result = await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      files: [
+        { path: "index.html", content: "<p>new</p>" },
+        { path: ".vault-publisher-manifest.json", content: "{}" },
+      ],
+    });
+
+    expect(treeBody(http.calls).base_tree).toBe("tree-of-head");
+    // Its own leftover goes, exactly as it did before areas existed...
+    expect(deleted(http.calls)).toEqual(["old-note.html"]);
+    // ...and nothing in checkout/ is named at all, so all of it is kept.
+    expect(written(http.calls)).toEqual([".vault-publisher-manifest.json", "index.html"]);
+    expect(result.leftAlone).toEqual(["checkout"]);
+    expect(result.deleted).toBe(1);
+  });
+
+  it("a folder publish replaces its own folder and touches nothing outside it", async () => {
+    const http = areaHttp();
+    restore = http.restore;
+
+    await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      area: "/checkout/",
+      files: [
+        { path: "index.html", content: "<p>co</p>" },
+        { path: "app.js", content: "x", existingSha: "s-co-app" },
+        { path: ".vault-publisher-manifest.json", content: "{}" },
+      ],
+    });
+
+    expect(written(http.calls)).toEqual([
+      "checkout/.vault-publisher-manifest.json",
+      "checkout/app.js",
+      "checkout/index.html",
+    ]);
+    // Its own stale file goes; the root's files are not its to delete.
+    expect(deleted(http.calls)).toEqual(["checkout/stale.js"]);
+  });
+
+  it("deletes everything it did not produce when no other publish is there", async () => {
+    // The behaviour every site had before areas: unchanged.
+    const http = areaHttp({ "index.html": "a", "gone.html": "b", "img/x.png": "c" });
+    restore = http.restore;
+
+    await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      files: [{ path: "index.html", content: "<p>new</p>" }],
+    });
+
+    expect(deleted(http.calls)).toEqual(["gone.html", "img/x.png"]);
+  });
+
+  it("refuses to write into another publish's folder, before sending anything", async () => {
+    const http = areaHttp();
+    restore = http.restore;
+
+    const error = await client()
+      .commitFiles({
+        branch: "gh-pages",
+        message: "m",
+        files: [
+          { path: "index.html", content: "<p>new</p>" },
+          { path: "checkout/index.html", content: "<p>a note</p>" },
+        ],
+      })
+      .catch((e: unknown) => e);
+
+    expect((error as Error).message).toContain("checkout/");
+    expect((error as Error).message).toContain("checkout/index.html");
+    expect((error as Error).message).toContain("Nothing was committed");
+    expect(http.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("refuses a truncated listing, before sending anything", async () => {
+    const http = areaHttp(ON_BRANCH, true);
+    restore = http.restore;
+
+    const error = await client()
+      .commitFiles({
+        branch: "gh-pages",
+        message: "m",
+        files: [{ path: "index.html", content: "<p>new</p>" }],
+      })
+      .catch((e: unknown) => e);
+
+    expect((error as Error).message).toContain("Nothing was committed");
+    expect(http.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("starts a new branch with no base tree and nothing to delete", async () => {
+    const http = fakeHttp((call) => {
+      if (call.method === "GET") return { status: 404, json: { message: "Not Found" } };
+      if (call.url.includes("/git/blobs")) return { json: { sha: "b" } };
+      if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
+      if (call.url.includes("/git/commits")) return { json: { sha: "commit1" } };
+      return { json: {} };
+    });
+    restore = http.restore;
+
+    await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      area: "checkout",
+      files: [{ path: "index.html", content: "<p>co</p>" }],
+    });
+
+    expect(treeBody(http.calls).base_tree).toBeUndefined();
+    expect(written(http.calls)).toEqual(["checkout/index.html"]);
+    expect(deleted(http.calls)).toEqual([]);
+  });
+
+  it("reads the branch once for the diff and the commit together", async () => {
+    const http = areaHttp();
+    restore = http.restore;
+    const c = client();
+
+    await c.getTreeBlobs("gh-pages");
+    await c.commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      files: [{ path: "index.html", content: "<p>new</p>" }],
+    });
+
+    const listings = http.calls.filter((call) => call.url.includes("/git/trees/"));
+    expect(listings).toHaveLength(1);
+  });
+
+  it("lists an area's blobs relative to the area", async () => {
+    const http = areaHttp();
+    restore = http.restore;
+
+    const blobs = await client().getTreeBlobs("gh-pages", "checkout");
+    expect([...blobs.keys()].sort()).toEqual([
+      ".vault-publisher-manifest.json",
+      "app.js",
+      "index.html",
+      "stale.js",
     ]);
   });
 });

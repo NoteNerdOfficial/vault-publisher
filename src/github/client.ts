@@ -2,6 +2,7 @@ import type { SharedIssue } from "../overlay/shared";
 import { requestUrl, RequestUrlResponse } from "obsidian";
 import { bodyText, describeNotJson, jsonBody } from "../platform/response";
 import { encodeUrlPath } from "../publish/urls";
+import { inArea, isWithin, normalizeArea, planArea } from "./treePlan";
 
 /**
  * Pushing a built site to GitHub without git, and without Actions.
@@ -303,11 +304,23 @@ export class GitHubClient {
   }
 
   /**
-   * Commits `files` as the complete contents of `branch`.
+   * Commits `files` as the complete contents of this publish's area of
+   * `branch`, and leaves the rest of the branch as it was.
    *
-   * The tree is built from scratch rather than on top of the previous one, so
-   * a note deleted in the vault disappears from the site without us tracking
-   * deletions separately.
+   * **The area is the root unless `area` says otherwise**, and within it the
+   * rule has not changed: whatever this build did not produce is deleted, so
+   * a note deleted in the vault disappears from the site without anyone
+   * tracking deletions. What changed is that the area can be smaller than
+   * the branch, and that a folder inside it claimed by another publish is
+   * never touched -- see `treePlan.ts`. With no other publish on the branch
+   * the result is exactly the tree this used to build from scratch.
+   *
+   * **The commit is made on top of the current tree** (`base_tree`), naming
+   * only the files written and the files to delete. A path the listing did
+   * not cover is therefore kept rather than lost, which is the safe way for
+   * a listing to be wrong. The listing must still be complete, because a
+   * claim it missed is a folder whose files would be deleted, so a
+   * truncated listing stops the publish before anything is written.
    *
    * **Every file's content goes up as its own blob, and the tree carries
    * nothing but shas.** Text used to travel inline in the tree request
@@ -331,7 +344,13 @@ export class GitHubClient {
   async commitFiles(options: {
     branch: string;
     message: string;
+    /** Paths relative to the area. */
     files: PublishFile[];
+    /**
+     * The folder of the site this publish owns, `""` or omitted for the
+     * root. Every file path is placed inside it.
+     */
+    area?: string;
     /** Ref the new commit must descend from; a mismatch means someone else
      * published in the meantime. Omit to descend from the branch's current
      * tip. */
@@ -347,6 +366,7 @@ export class GitHubClient {
     onProgress?: (done: number, total: number, path: string) => void;
   }): Promise<CommitResult> {
     const { branch, message, files } = options;
+    const area = normalizeArea(options.area);
     const base = `/repos/${this.config.owner}/${this.config.repo}`;
 
     const headSha = await this.getRef(branch);
@@ -361,42 +381,64 @@ export class GitHubClient {
       );
     }
 
+    // What is on the branch now, and so what this publish may delete and
+    // what it must leave alone. Decided before a single blob is sent, so a
+    // refusal costs nothing.
+    const written = files.map((file) => inArea(area, file.path));
+    let baseTree: string | null = null;
+    let plan = { deletions: [] as string[], claims: [] as string[], intrusions: [] as string[] };
+    if (headSha) {
+      const listing = await this.listTree(headSha);
+      if (listing.truncated) {
+        throw new Error(
+          `${branch} holds more files than GitHub will list in one answer, so ` +
+            "this publish cannot tell which of them belong to another publish. " +
+            "Nothing was committed.",
+        );
+      }
+      baseTree = listing.treeSha;
+      plan = planArea(listing.blobs.keys(), area, written);
+      if (plan.intrusions.length) {
+        const { claims, intrusions } = plan;
+        const owners = claims
+          .filter((claim) => intrusions.some((path) => isWithin(path, claim)))
+          .map((claim) => `${claim}/`)
+          .join(", ");
+        const shown = intrusions.slice(0, 10).join(", ");
+        const more = intrusions.length > 10 ? `, and ${intrusions.length - 10} more` : "";
+        throw new Error(
+          `this publish would overwrite files another publish put in ${owners}: ` +
+            `${shown}${more}. Nothing was committed.`,
+        );
+      }
+    }
+
     const tree: TreeEntry[] = [];
     // What is actually sent, which is what a progress count has to be about:
     // a file the branch already holds costs no request at all.
     const uploads = files.filter((file) => !file.existingSha).length;
     let uploaded = 0;
 
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
+      const path = written[index];
       if (!file.existingSha) {
         options.onProgress?.(uploaded, uploads, file.path);
         uploaded++;
       }
-      if (file.existingSha) {
-        tree.push({
-          path: file.path,
-          mode: FILE_MODE,
-          type: "blob",
-          sha: file.existingSha,
-        });
-      } else if (typeof file.content === "string") {
-        tree.push({
-          path: file.path,
-          mode: FILE_MODE,
-          type: "blob",
-          sha: await this.createTextBlob(file.content),
-        });
-      } else {
-        tree.push({
-          path: file.path,
-          mode: FILE_MODE,
-          type: "blob",
-          sha: await this.createBlob(file.content),
-        });
-      }
+      const sha = file.existingSha
+        ? file.existingSha
+        : typeof file.content === "string"
+          ? await this.createTextBlob(file.content)
+          : await this.createBlob(file.content);
+      tree.push({ path, mode: FILE_MODE, type: "blob", sha });
+    }
+    // A null sha is how the trees API deletes a path from the base tree.
+    for (const path of plan.deletions) {
+      tree.push({ path, mode: FILE_MODE, type: "blob", sha: null });
     }
 
     const created = await this.request<{ sha: string }>("POST", `${base}/git/trees`, {
+      ...(baseTree ? { base_tree: baseTree } : {}),
       tree,
     });
 
@@ -420,37 +462,71 @@ export class GitHubClient {
       });
     }
 
-    return { commitSha: commit.sha, treeSha: created.sha, previousSha: headSha };
+    return {
+      commitSha: commit.sha,
+      treeSha: created.sha,
+      previousSha: headSha,
+      deleted: plan.deletions.length,
+      leftAlone: plan.claims,
+    };
   }
 
-  /** The authenticated user, used to confirm the token and fill in the owner. */
   /**
-   * Every file on a branch, as path to blob sha.
+   * Every file in a commit's tree, path to blob sha, and whether GitHub cut
+   * the listing short.
+   *
+   * Kept per commit: a commit's tree never changes, so the listing the
+   * incremental diff read and the one the commit plans its deletions from
+   * are the same answer, and the second costs no request.
+   */
+  private readonly listings = new Map<string, TreeListing>();
+
+  private async listTree(commitSha: string): Promise<TreeListing> {
+    const cached = this.listings.get(commitSha);
+    if (cached) return cached;
+
+    const base = `/repos/${this.config.owner}/${this.config.repo}`;
+    const commit = await this.request<{ tree: { sha: string } }>(
+      "GET",
+      `${base}/git/commits/${commitSha}`,
+    );
+    const tree = await this.request<{
+      tree: { path: string; type: string; sha: string }[];
+      truncated?: boolean;
+    }>("GET", `${base}/git/trees/${commit.tree.sha}?recursive=1`);
+
+    const blobs = new Map<string, string>();
+    for (const entry of tree.tree) {
+      if (entry.type === "blob") blobs.set(entry.path, entry.sha);
+    }
+    const listing = { treeSha: commit.tree.sha, blobs, truncated: Boolean(tree.truncated) };
+    this.listings.set(commitSha, listing);
+    return listing;
+  }
+
+  /**
+   * Every file in an area of a branch, as path (relative to the area) to
+   * blob sha.
    *
    * Used to point a tree entry at bytes the repository already has instead of
    * uploading them again. Returns an empty map for a branch that does not
    * exist yet, which is the first publish.
    */
-  async getTreeBlobs(branch: string): Promise<Map<string, string>> {
-    const base = `/repos/${this.config.owner}/${this.config.repo}`;
+  async getTreeBlobs(branch: string, area?: string): Promise<Map<string, string>> {
+    const folder = normalizeArea(area);
     const head = await this.getRef(branch);
     if (!head) return new Map();
 
     try {
-      const commit = await this.request<{ tree: { sha: string } }>(
-        "GET",
-        `${base}/git/commits/${head}`,
-      );
-      const tree = await this.request<{
-        tree: { path: string; type: string; sha: string }[];
-        truncated?: boolean;
-      }>("GET", `${base}/git/trees/${commit.tree.sha}?recursive=1`);
-
-      // A truncated listing is missing entries, and a missing entry only
-      // means that file gets uploaded again. Correct, just less thrifty.
+      // A truncated listing is missing entries, and a missing entry here
+      // only means that file gets uploaded again. Correct, just less
+      // thrifty. (The commit itself refuses a truncated listing: there a
+      // missing entry would be a deletion decided blind.)
+      const listing = await this.listTree(head);
+      if (!folder) return new Map(listing.blobs);
       const blobs = new Map<string, string>();
-      for (const entry of tree.tree) {
-        if (entry.type === "blob") blobs.set(entry.path, entry.sha);
+      for (const [path, sha] of listing.blobs) {
+        if (path.startsWith(`${folder}/`)) blobs.set(path.slice(folder.length + 1), sha);
       }
       return blobs;
     } catch {
@@ -482,6 +558,7 @@ export class GitHubClient {
     }
   }
 
+  /** The authenticated user, used to confirm the token and fill in the owner. */
   async getViewer(): Promise<{ login: string }> {
     return this.request<{ login: string }>("GET", "/user");
   }
@@ -567,6 +644,16 @@ export interface CommitResult {
   commitSha: string;
   treeSha: string;
   previousSha: string | null;
+  /** How many files on the branch this publish deleted. */
+  deleted: number;
+  /** Folders inside the area that another publish owns, which were kept. */
+  leftAlone: string[];
+}
+
+interface TreeListing {
+  treeSha: string;
+  blobs: Map<string, string>;
+  truncated: boolean;
 }
 
 export interface IssueInfo {
@@ -603,8 +690,8 @@ interface TreeEntry {
   path: string;
   mode: string;
   type: "blob";
-  content?: string;
-  sha?: string;
+  /** Null deletes the path from the base tree. */
+  sha: string | null;
 }
 
 function parseNumericHeader(

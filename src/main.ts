@@ -2660,6 +2660,14 @@ export default class VaultPublisherPlugin extends Plugin {
         },
       });
       say(`committed ${commit.commitSha.slice(0, 7)} to ${github.branch}`);
+      // Folders another publish owns. Said, because "the site kept a folder
+      // I did not publish" should never be a surprise.
+      if (commit.leftAlone.length) {
+        say(
+          `left alone, published separately: ` +
+            commit.leftAlone.map((folder) => `${folder}/`).join(", "),
+        );
+      }
 
       const pages = await client.enablePages(github.branch);
       say(`pages: ${pages.html_url ?? pages.url} (${pages.status ?? "building"})`);
