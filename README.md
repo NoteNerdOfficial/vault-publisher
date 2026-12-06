@@ -55,7 +55,7 @@ Two reasons. A CI build cannot render Dataview, so it would have nothing to do. 
 
 This is about *publishing*. The tests do run in CI, in `.github/workflows/test.yml`, because they never needed a running Obsidian: `test/obsidian-stub.ts` stands in for the package.
 
-The plugin commits the *built* site through the Git Data API and points GitHub Pages at the branch. No git binary, no workflow file, no `workflow` token scope. Each commit names the account's login at its GitHub noreply address as author and committer, so publishing to a public repository does not publish the account's email.
+The plugin commits the *built* site through the Git Data API and points GitHub Pages at the branch. No git binary, no workflow file, no `workflow` token scope.
 
 ## How Bases views are published
 
@@ -1142,16 +1142,6 @@ rather than trusted: anchoring in `overlayScript.test.ts`, labelling in
 - **Mermaid needs vault consent.** Obsidian 1.14 gates diagrams per vault; the plugin detects this rather than bypassing it.
 - **dataviewjs is off by default** in Dataview's settings, and its errors would publish verbatim.
 - **Interactivity is lost.** Bases sorting, dataviewjs buttons and collapsed callouts are static once published.
-- **A self-hosted GitHub's noreply address is a guess.** Publish commits
-  name the account's noreply address rather than its email. On github.com
-  that is `<id>+<login>@users.noreply.github.com`; on GitHub Enterprise
-  Server the host is taken from the API address, which has not been tried
-  against a real server. A wrong guess only leaves the commits unlinked
-  from the account.
-- **A folder too big for GitHub to list stops a publish.** A large branch
-  is listed folder by folder, but a single folder holding more than about
-  100,000 entries cannot be, and then the publish cannot tell what it may
-  delete, so it commits nothing.
 - **Scale is unproven.** A clean vault builds 7 notes in 1,690ms, but 7 notes is not 500, and a long publish session may degrade its own environment. This is the next thing to test.
 
 ## Support
