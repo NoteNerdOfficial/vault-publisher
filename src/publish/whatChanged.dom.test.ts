@@ -8,8 +8,8 @@ import { CLIENT_SCRIPT } from "./clientScript";
  * fingerprints with what this browser saw last time. Each test is one
  * visit to `notes/plan.html` on a site served from `/site/`.
  */
-async function visit(pages: Record<string, string>): Promise<void> {
-  window.history.replaceState({}, "", "/site/notes/plan.html");
+async function visit(pages: Record<string, string>, site = "/site/"): Promise<void> {
+  window.history.replaceState({}, "", `${site}notes/plan.html`);
   document.body.innerHTML =
     `<aside class="osp-panel"><div class="osp-panel-body"><ul class="osp-tree">` +
     `<li><a class="osp-row" href="plan.html"><span class="osp-label">Plan</span></a></li>` +
@@ -18,11 +18,11 @@ async function visit(pages: Record<string, string>): Promise<void> {
     `</ul></div></aside>` +
     `<main class="osp-main"><article class="osp-article markdown-rendered">` +
     `<h1 class="osp-title">Plan</h1><p>Body.</p></article></main>` +
-    `<script src="${location.origin}/site/assets/site.js"></script>`;
+    `<script src="${location.origin}${site}assets/site.js"></script>`;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      expect(url).toBe(`${location.origin}/site/assets/changes.json`);
+      expect(url).toBe(`${location.origin}${site}assets/changes.json`);
       return { ok: true, json: async () => ({ v: 1, pages }) };
     }),
   );
@@ -81,5 +81,23 @@ describe("what changed since the last visit", () => {
     row("Proto").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await visit({ ...FIRST, "proto/index.html": "c2" });
     expect(row("Proto").hasAttribute("data-osp-changed")).toBe(false);
+  });
+
+  // A main site and a site published into a folder of it share one origin,
+  // and so one localStorage.
+  it("keeps what was seen apart for two sites on one origin", async () => {
+    await visit(FIRST, "/site/");
+    await visit({ ...FIRST, "notes/other.html": "b2" }, "/site/inner/");
+    // The inner site's first visit: nothing it could have changed since.
+    expect(document.querySelectorAll("[data-osp-changed]")).toHaveLength(0);
+    await visit(FIRST, "/site/");
+    expect(document.querySelectorAll("[data-osp-changed]")).toHaveLength(0);
+  });
+
+  it("carries over what a reader saw before sites were told apart", async () => {
+    localStorage.setItem("osp-seen", JSON.stringify(FIRST));
+    await visit({ ...FIRST, "notes/other.html": "b2" });
+    expect(row("Other").getAttribute("data-osp-changed")).toBe("changed");
+    expect(localStorage.getItem("osp-seen:/site/")).not.toBeNull();
   });
 });
