@@ -69,11 +69,16 @@ if [ -n "$added" ]; then
   printf '%s' "$added" | grep -qE 'enc:v1:[A-Za-z0-9+/=]{40,}' \
     && say "what looks like real keychain ciphertext appears in the staged changes"
 
-  # Personal email addresses. The noreply address is allowed; so is the
-  # placeholder shape used in the token field's own UI text.
+  # Personal email addresses. The noreply address is allowed; so is any
+  # address under a name reserved for examples (RFC 2606/6761), which can
+  # never belong to anyone: example.com/.org/.net and their subdomains, and
+  # anything ending .example, .test or .invalid. Tests of the noreply address
+  # on a server of one's own need those.
   emails=$(printf '%s' "$added" \
     | grep -oE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' \
-    | grep -v "$NOREPLY" | grep -vE '@example\.(com|org)$' | sort -u || true)
+    | grep -v "$NOREPLY" \
+    | grep -vE '@([A-Za-z0-9-]+\.)*example\.(com|org|net)$|\.(example|test|invalid)$' \
+    | sort -u || true)
   [ -n "$emails" ] && say "email address in the staged changes: $(printf '%s' "$emails" | tr '\n' ' ')"
 
   # Absolute home-directory paths. A deliberately fictional one in a test is
