@@ -55,7 +55,7 @@ Two reasons. A CI build cannot render Dataview, so it would have nothing to do. 
 
 This is about *publishing*. The tests do run in CI, in `.github/workflows/test.yml`, because they never needed a running Obsidian: `test/obsidian-stub.ts` stands in for the package.
 
-The plugin commits the *built* site through the Git Data API and points GitHub Pages at the branch. No git binary, no workflow file, no `workflow` token scope.
+The plugin commits the *built* site through the Git Data API and points GitHub Pages at the branch. No git binary, no workflow file, no `workflow` token scope. Each commit names the account's login at its GitHub noreply address as author and committer, so publishing to a public repository does not publish the account's email.
 
 ## How Bases views are published
 
@@ -312,6 +312,80 @@ whole vault, add `dist` as a folder published whole, and the notes publish as
 pages while the application publishes wherever you point it: at `/dist/` by
 default, at `/app/` if you say so, or at the front of the site with the notes
 behind it.
+
+## Publishing more than one thing to one site
+
+One GitHub Pages site can hold more than the vault. The vault can sit at the
+root with a prototype at `/checkout/`, or the other way round, and each one
+is published on its own: updating the prototype's link does not rebuild the
+vault, and publishing the vault leaves the prototype alone. Both settings are
+in the **GitHub** section, and everything goes to the one repository and
+branch configured there.
+
+**Site folder** puts the vault in a folder of the site instead of at the
+root. Blank is the root, as before. The address it will have is shown
+beneath the field. Nothing about the build changes: every link a page
+carries is relative already, so a site built for the root works one folder
+down.
+
+**Extra publishes** is a list of vault folders, each sent as it is to a
+folder of the site:
+
+| Field | Example | |
+| --- | --- | --- |
+| Name | `Checkout` | What its command and the publish log call it. |
+| Vault folder | `proto/checkout/dist` | Sent whole, byte for byte. |
+| Site folder | `checkout`, or blank for the root | Where it lands. |
+
+Each row gets a command, **Publish Checkout (extra publish)**, and an upload
+button beside it in settings. Nothing is rendered: the folder goes out
+through the same rules as **Publish folders whole**, so excluded folders,
+hidden paths, `node_modules` and the size limit still apply, and `.md`,
+`.canvas` and `.base` files are never sent as source. Two rows cannot go to
+the same site folder or send overlapping vault folders, and neither can go
+where the main site is; the panel says so on the row.
+
+**A folder given to an extra publish leaves the main site.** The vault's own
+build leaves it out whatever the scope is, and a note that links to a page in
+it, or embeds it, is pointed at the extra publish's address. If that has
+never been published, the publish log says the link leads nowhere yet. The
+build report lists each extra publish under **Published separately**.
+
+**How the two keep out of each other's way.** Every publish writes a record
+of what it sent, `.vault-publisher-manifest.json`, at the top of its own
+folder, and that record names the publish. A publish replaces only what is in
+its own folder, and leaves every folder holding another publish's record
+alone, so the main site at the root never deletes `checkout/`, and the
+`checkout` publish never touches anything outside it. The commit is made on
+top of what the branch already holds, naming only what changed, so a file
+nobody listed is kept rather than lost.
+
+**Moving a publish asks before it replaces anything.** A publish that finds
+files in its folder that it did not put there (a prototype moved to the
+address the main site used to serve it from, say) lists them and asks
+before replacing them, and names the publish they came from when their
+record says. An extra publish never replaces the main site's own stylesheets,
+scripts and fonts, whatever the answer. And a publish that finds its own
+record in another folder of the branch, its copy from before its site folder
+changed, offers to remove it; the copy is kept unless you say otherwise,
+because someone may have that address.
+
+**Files that belong to the root only.** `CNAME` is written only by a publish
+at the root, since GitHub reads the domain from there and nowhere else; a
+publish in a folder says in its log that it left the domain out.
+`.nojekyll` works only at the root, so a publish in a folder makes sure there
+is one there. And a publish turns GitHub Pages on when it is off, but never
+points it at another branch: that is a decision about the whole site.
+
+**A password locks the main site only.** Extra publishes go out in the clear,
+and the settings say so when a password is set. A locked root's service
+worker covers the folders beneath it, but passes an unlocked folder's files
+through unchanged.
+
+**A reader's state stays with each site.** Which pages were seen, which tree
+folders were open and the reveal setting are kept per site, so a main site
+and a site in a folder of it on one address do not mix them. Theme, width,
+view and wrapping are the reader's taste and stay shared.
 
 ## Bringing your own colours and fonts
 
@@ -877,6 +951,10 @@ src/publish/    turning rendered HTML into a site
                   embeds it, with widths to view it at
   wholeFolders.ts folders published entire, for a build whose chunks nothing
                   references
+  extraPublish.ts a vault folder sent as it is to its own folder of the site,
+                  published on its own
+  ownedElsewhere.ts  which publish a vault path belongs to
+  siteFolder.ts   the main site in a folder: root-only files, and its address
   sourceLink.ts   which repository the site's bar links back to, if any
   excludeFolders.ts  folders the author keeps out of whatever the scope took in
   outputFolders.ts   the folders neither selector looks at, whatever the scope
@@ -938,6 +1016,8 @@ src/tracker/    the trackers a comment can be filed with
 src/github/
   client.ts       Git Data API: blobs, tree, commit, ref, Pages, and the
                   issues a shared review is kept in
+  treePlan.ts     which files on a shared branch one publish may change:
+                  its folder, minus the folders other publishes claim
 src/platform/   things only a desktop Electron host can do
   secrets.ts      token encryption via the OS keychain
   migrate.ts      carrying settings across a change of plugin id
@@ -946,6 +1026,8 @@ src/platform/   things only a desktop Electron host can do
   backgroundThrottling.ts
 src/ui/
   settingsTab.ts  the settings screen
+  confirmTakeover.ts  asking before a publish replaces files it did not
+                  put there, or removes the copy it left behind
   whatsNew.ts     the popup after an update, and the notes it shows
 examples/       folders to copy into a vault to try a feature out
 media/          the screenshots and the recording in this README
@@ -1060,6 +1142,16 @@ rather than trusted: anchoring in `overlayScript.test.ts`, labelling in
 - **Mermaid needs vault consent.** Obsidian 1.14 gates diagrams per vault; the plugin detects this rather than bypassing it.
 - **dataviewjs is off by default** in Dataview's settings, and its errors would publish verbatim.
 - **Interactivity is lost.** Bases sorting, dataviewjs buttons and collapsed callouts are static once published.
+- **A self-hosted GitHub's noreply address is a guess.** Publish commits
+  name the account's noreply address rather than its email. On github.com
+  that is `<id>+<login>@users.noreply.github.com`; on GitHub Enterprise
+  Server the host is taken from the API address, which has not been tried
+  against a real server. A wrong guess only leaves the commits unlinked
+  from the account.
+- **A folder too big for GitHub to list stops a publish.** A large branch
+  is listed folder by folder, but a single folder holding more than about
+  100,000 entries cannot be, and then the publish cannot tell what it may
+  delete, so it commits nothing.
 - **Scale is unproven.** A clean vault builds 7 notes in 1,690ms, but 7 notes is not 500, and a long publish session may degrade its own environment. This is the next thing to test.
 
 ## Support
