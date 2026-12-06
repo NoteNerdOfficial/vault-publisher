@@ -24,6 +24,9 @@
  */
 
 import { MANIFEST_PATH } from "./incremental";
+import { ownerOf } from "./ownedElsewhere";
+
+export { ownerOf };
 import { normalizeArea } from "../github/treePlan";
 import { planWholeFolders, tidyPath, type WholeFolderPlan } from "./wholeFolders";
 import { DEFAULT_OUTPUT_FOLDERS } from "./outputFolders";
@@ -162,4 +165,26 @@ export function planExtraFiles(
         ? `${url} is where a publish keeps its record of what it sent`
         : null,
   });
+}
+
+/**
+ * Where a file of an extra publish is, as a url relative to the root of the
+ * main site -- which is what every other link target in the build is.
+ *
+ * The two are folders of one branch, so the way there is up out of the main
+ * site's folder to the root of the branch, then down into the extra
+ * publish's: from a main site at `notes/`, `checkout/index.html` is
+ * `../checkout/index.html`. `relativeUrl` then makes it relative to the page
+ * the link is on, as it does for everything else.
+ */
+export function urlFromMainSite(
+  row: ExtraPublish,
+  path: string,
+  mainSiteFolder: string,
+): string {
+  const inside = path.slice(tidyPath(row.folder).length + 1);
+  const at = normalizeArea(row.at);
+  const main = normalizeArea(mainSiteFolder);
+  const up = main ? main.split("/").map(() => "..") : [];
+  return [...up, ...(at ? [at] : []), inside].join("/");
 }

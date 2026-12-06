@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   commandIdFor,
+  ownerOf,
   parseExtraPublishes,
   planExtraFiles,
   problemsWith,
+  urlFromMainSite,
   type ExtraPublish,
 } from "./extraPublish";
 
@@ -108,5 +110,39 @@ describe("planExtraFiles", () => {
 
   it("says whether the folder has a front page", () => {
     expect(plan.tallies[0]).toMatchObject({ count: 3, hasIndex: true });
+  });
+});
+
+describe("ownerOf", () => {
+  const rows = [row("A", "proto/dist", "a"), row("B", "Other", "b")];
+
+  it("finds the row whose folder holds the path, whatever the case", () => {
+    expect(ownerOf("proto/dist/index.html", rows)?.name).toBe("A");
+    expect(ownerOf("other/x.png", rows)?.name).toBe("B");
+  });
+
+  it("does not match a sibling that only shares a prefix", () => {
+    expect(ownerOf("proto/dist2/index.html", rows)).toBeNull();
+    expect(ownerOf("proto/index.html", rows)).toBeNull();
+  });
+});
+
+describe("urlFromMainSite", () => {
+  const r = row("A", "proto/dist", "checkout");
+
+  it("goes straight down from a main site at the root", () => {
+    expect(urlFromMainSite(r, "proto/dist/index.html", "")).toBe("checkout/index.html");
+  });
+
+  it("goes up out of the main site's folder first", () => {
+    expect(urlFromMainSite(r, "proto/dist/a/b.html", "docs/notes")).toBe(
+      "../../checkout/a/b.html",
+    );
+  });
+
+  it("reaches an extra publish at the root", () => {
+    expect(urlFromMainSite(row("A", "proto/dist", ""), "proto/dist/index.html", "notes")).toBe(
+      "../index.html",
+    );
   });
 });

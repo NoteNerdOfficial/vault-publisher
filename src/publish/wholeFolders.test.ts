@@ -585,3 +585,15 @@ describe("an unlisted folder", () => {
     expect(entryFor("client/dist/index.html", entries)?.unlisted).toBe(true);
   });
 });
+
+describe("planWholeFolders, a folder an extra publish owns", () => {
+  it("leaves its files out without a line per file", () => {
+    const plan = planWholeFolders(
+      DIST,
+      context({ ownedElsewhere: (path) => path.startsWith("proto/dist/assets/") }),
+    );
+    expect(plan.carry.map((file) => file.url)).toEqual(["proto/dist/data/seed.json"]);
+    expect(plan.pages).toEqual(["proto/dist/index.html"]);
+    expect(plan.skipped).toEqual([]);
+  });
+});

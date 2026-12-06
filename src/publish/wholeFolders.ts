@@ -321,6 +321,14 @@ export interface WholeFolderContext {
    * prototype with its own `assets/site.css` could not be published.
    */
   reserved?: (url: string) => string | null;
+  /**
+   * Whether a path belongs to an extra publish, which sends it on its own.
+   *
+   * Left out without a line per file: the build reports it once per extra
+   * publish, and a folder of a few hundred files saying so a few hundred
+   * times would bury everything else in the log.
+   */
+  ownedElsewhere?: (path: string) => boolean;
 }
 
 /** Whether a path sits in one of the folders published whole. */
@@ -482,6 +490,7 @@ export function planWholeFolders(
     const entry = entryFor(file.path, context.entries);
     if (entry === null) continue;
     if (clashing.has(entry)) continue;
+    if (context.ownedElsewhere?.(file.path)) continue;
 
     const skip = (reason: string) =>
       plan.skipped.push({ path: file.path, reason });

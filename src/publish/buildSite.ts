@@ -4,6 +4,8 @@ import { createRenderHost, renderFile } from "../render/renderNote";
 import { waitForDataviewIndex } from "../render/settle";
 import { withDataviewRefreshSuspended } from "../render/dataviewRefresh";
 import { LinkResolver, LinkTarget, rewriteLinks } from "./links";
+import { planExtraFiles, urlFromMainSite, type ExtraPublish } from "./extraPublish";
+import { ownerOf } from "./ownedElsewhere";
 import { armFrames, frameHtmlEmbeds } from "./htmlEmbed";
 import { hashContent } from "./incremental";
 
@@ -307,6 +309,19 @@ export interface SiteConfig {
    * `DEFAULT_OUTPUT_FOLDERS` covers a caller that forgets.
    */
   outputFolders?: string[];
+  /**
+   * Vault folders an extra publish owns. Left out of this site whatever the
+   * scope says, and linked to where they are published instead: a link in a
+   * note to a page in one of them goes to its address in the extra
+   * publish's folder of the site. See `extraPublish.ts`.
+   */
+  publishedElsewhere?: ExtraPublish[];
+  /**
+   * This site's own folder of the branch, `""` for the root. Only what a
+   * link into another publish's folder needs: the way there starts by going
+   * up out of this one.
+   */
+  siteFolder?: string;
   /** Theme name from themes.ts. Falls back to the default when unknown. */
   theme?: string;
   /**
@@ -572,6 +587,20 @@ export interface PageResult {
   settleReason: string;
 }
 
+/** One extra publish, as one build saw it. */
+export interface ElsewhereTally {
+  name: string;
+  folder: string;
+  /** Its site folder, `""` for the root. */
+  at: string;
+  /** Vault files in its folder, all of them left out of this site. */
+  leftOut: number;
+  /** Pages of this site that link to or embed a page of it. */
+  linkedFrom: number;
+  /** Whether a "Publish folders whole" entry reaches into it too. */
+  alsoWhole: boolean;
+}
+
 export interface BuildResult {
   files: PublishFile[];
   pages: PageResult[];
@@ -646,6 +675,12 @@ export interface BuildResult {
    * would publish and a setting is the only reason they did not.
    */
   htmlFilesNotEnabled: number;
+  /**
+   * Each extra publish, as this build saw it: what of the vault it kept out
+   * of the site, how many pages link into it, and whether "Publish folders
+   * whole" names the same files -- which the extra publish wins.
+   */
+  elsewhere: ElsewhereTally[];
   /**
    * What each excluded folder kept out of this build, in the order written.
    *
@@ -845,7 +880,8 @@ export async function buildSite(
    * goes.
    */
   const wholeEntries = parseWholeFolders(config.publishWholeFolders);
-  const vaultFiles = wholeEntries.length
+  const elsewhere = config.publishedElsewhere ?? [];
+  const vaultFiles = wholeEntries.length || elsewhere.length
     ? app.vault
         .getFiles()
         .map((file) => ({ path: file.path, size: file.stat?.size ?? 0 }))
@@ -882,6 +918,7 @@ export async function buildSite(
     maxBytes: config.maxAssetBytes ?? DEFAULT_MAX_ASSET_BYTES,
     tooBigReason: assetSkipReason,
     claimedBy: (url) => noteUrls.get(url.toLowerCase()) ?? null,
+    ownedElsewhere: (path) => ownerOf(path, elsewhere) !== null,
   });
   /**
    * Every page going out as-is: the ones the toggle selected, and the ones
@@ -1002,11 +1039,34 @@ export async function buildSite(
   // in `LinkResolver` needed teaching: it strips `.md` and nothing else, so
   // an HTML file's key is its name with the extension still on it, which is
   // exactly how Obsidian writes a link to a file that is not a note.
-  const resolver = new LinkResolver([...targets, ...htmlPlan.targets]);
+  //
+  // The pages an extra publish sends go in too, at their address in its
+  // folder of the site, so a note linking to the prototype it describes
+  // still links to it once the prototype is published on its own. Only the
+  // pages it would actually send: a file it refuses is a link to nowhere.
+  const elsewhereTargets = new Map<string, { row: ExtraPublish; target: LinkTarget }>();
+  for (const row of elsewhere) {
+    const sent = planExtraFiles(vaultFiles, row, {
+      excluded: parseExcludeFolders(config.excludeFolders),
+      outputFolders: config.outputFolders ?? DEFAULT_OUTPUT_FOLDERS,
+      maxBytes: config.maxAssetBytes,
+    });
+    for (const page of sent.pages) {
+      const url = urlFromMainSite(row, page, config.siteFolder ?? "");
+      elsewhereTargets.set(url, { row, target: { sourcePath: page, url } });
+    }
+  }
+  const resolver = new LinkResolver([
+    ...targets,
+    ...htmlPlan.targets,
+    ...[...elsewhereTargets.values()].map((entry) => entry.target),
+  ]);
   // What `frameHtmlEmbeds` asks of a resolved embed: is it a page published
   // as-is, and what is it called. Only pages whose file was read are here,
-  // which is the same test that put them in the tree.
+  // which is the same test that put them in the tree. An extra publish's
+  // page is framed too, titled by its file name: it is not read here.
   const asIsTitles = new Map(asIsPages.map((page) => [page.url, page.title]));
+  const isFramable = (url: string) => asIsTitles.has(url) || elsewhereTargets.has(url);
 
   // Everything in the vault that is *not* being published, by name, so a
   // query result can be recognised as belonging to a note the reader was
@@ -1136,7 +1196,7 @@ export async function buildSite(
               container,
               resolver,
               url,
-              (page) => asIsTitles.has(page),
+              isFramable,
               (page) => asIsTitles.get(page),
             );
             const rewritten = rewriteLinks(container, resolver, url);
@@ -1684,7 +1744,8 @@ export async function buildSite(
           isBuildOutput(path, outputs, config.folder) ||
           isHiddenPath(path, config.folder) ||
           isDependencyPath(path, config.folder) ||
-          entryFor(path, wholeEntries) !== null,
+          entryFor(path, wholeEntries) !== null ||
+          ownerOf(path, elsewhere) !== null,
       },
     );
   }
@@ -1912,6 +1973,22 @@ export async function buildSite(
     ),
     htmlFiles: htmlStats,
     htmlFilesNotEnabled: countHtmlFilesAvailable(app, config),
+    elsewhere: elsewhere.map((row) => {
+      const urls = new Set(
+        [...elsewhereTargets.values()].filter((e) => e.row === row).map((e) => e.target.url),
+      );
+      return {
+        name: row.name,
+        folder: row.folder,
+        at: row.at,
+        leftOut: vaultFiles.filter((file) => ownerOf(file.path, [row])).length,
+        linkedFrom: rendered.filter((page) => page.outgoing.some((link) => urls.has(link.url)))
+          .length,
+        alsoWhole: vaultFiles.some(
+          (file) => ownerOf(file.path, [row]) && entryFor(file.path, wholeEntries) !== null,
+        ),
+      };
+    }),
     htmlFilesBlockedByFlag: countHtmlFilesBlockedByFlag(app, config),
     excluded: excludedTally(app, config),
     dependencies: dependencyTally(app, config),
@@ -2027,6 +2104,10 @@ export function selectNotes(app: App, config: SiteConfig): TFile[] {
       // both are things somebody typed, and the more specific of the two is
       // the one that says "not this".
       if (isExcluded(file.path, leftOut)) return false;
+      // An extra publish's folder goes out on its own, never with the site,
+      // and an extra publish renders nothing: a note in it is published
+      // nowhere, which is what giving the folder to one means.
+      if (ownerOf(file.path, config.publishedElsewhere ?? [])) return false;
       // The build's own folders are output, not input. A vault published
       // whole otherwise publishes `_vault-publisher/build-report.md` as a
       // page of the site that build just made, along with the publish log

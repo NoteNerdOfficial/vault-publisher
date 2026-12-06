@@ -77,6 +77,17 @@ describe("isHtmlFilePath", () => {
 });
 
 describe("selectHtmlFiles", () => {
+  it("leaves out a folder an extra publish owns", () => {
+    const selected = selectHtmlFiles(
+      stubApp(VAULT),
+      config({
+        folder: "site",
+        publishedElsewhere: [{ name: "Demo", folder: "site/demo", at: "demo" }],
+      }),
+    );
+    expect(selected.map((f) => f.path)).toEqual(["site/index.html"]);
+  });
+
   // The default that matters: a vault full of saved articles does not become
   // a published site because someone chose a folder scope once.
   it("publishes nothing until the setting is on", () => {

@@ -1004,6 +1004,11 @@ export default class VaultPublisherPlugin extends Plugin {
         // a preview: the link is in the bar where it will be on the site.
         sourceUrl:
           resolveSourceUrl(this.settings.sourceLink, this.settings.github) ?? undefined,
+        // Only the rows that can be published: a row with a problem is one
+        // somebody is still filling in, and leaving its folder out of the
+        // site on its account would take pages away for nothing.
+        publishedElsewhere: this.publishableExtras(),
+        siteFolder: this.mainSiteFolder(),
         ...overrides,
       };
       const result = await buildSite(this.app, config, (done, total, path) => {
@@ -2472,6 +2477,24 @@ export default class VaultPublisherPlugin extends Plugin {
       // the moment this matters: a folder excluded is a folder that was on
       // the live site until now, and one that excluded nothing is a setting
       // that is not protecting what its author thinks it is.
+      // Each extra publish's folder, which this site leaves to it. Said once
+      // per folder, and with the clash spelled out when "Publish folders
+      // whole" names the same files.
+      for (const row of result.elsewhere) {
+        const where = row.at ? `${row.at.replace(/^\/+|\/+$/g, "")}/` : "the root";
+        say(
+          `left out ${row.folder} (${row.leftOut} file(s)): published separately ` +
+            `as "${row.name}" to ${where}` +
+            (row.linkedFrom ? `, linked from ${row.linkedFrom} page(s)` : ""),
+        );
+        if (row.alsoWhole) {
+          say(
+            `WARNING: "Publish folders whole" also names files in ${row.folder}; ` +
+              `the extra publish "${row.name}" has them, so remove that entry`,
+          );
+        }
+      }
+
       if (result.excluded.length) {
         const kept = result.excluded.reduce((n, row) => n + row.count, 0);
         say(`excluded folders left out ${kept} file(s)`);
@@ -2617,6 +2640,23 @@ export default class VaultPublisherPlugin extends Plugin {
         }
         await this.writePublishLog(log);
         return;
+      }
+
+      // A link to an extra publish that has never been published leads
+      // nowhere until it is. The branch says which have been: each one's
+      // manifest is in its own folder.
+      const linked = result.elsewhere.filter((row) => row.linkedFrom > 0);
+      if (linked.length) {
+        const onBranch = await client.getTreeBlobs(github.branch);
+        for (const row of linked) {
+          const at = normalizeArea(row.at);
+          if (!onBranch.has(inArea(at, MANIFEST_PATH))) {
+            say(
+              `WARNING: ${row.linkedFrom} page(s) link to "${row.name}", which has ` +
+                `not been published yet -- publish it, or those links lead nowhere`,
+            );
+          }
+        }
       }
 
       await this.commitToSite(client, {
@@ -2788,6 +2828,23 @@ export default class VaultPublisherPlugin extends Plugin {
       this.reportPublishFailure(e, log, say);
     }
     await this.writePublishLog(log);
+  }
+
+  /** The extra publishes settings would let run, as the build should see them. */
+  private publishableExtras(): ExtraPublish[] {
+    const rows = this.settings.extraPublishes;
+    return rows.filter(
+      (row) => problemsWith(row, rows, this.settings.github.siteFolder).length === 0,
+    );
+  }
+
+  /** The main site's folder, or the root when the setting cannot be read. */
+  private mainSiteFolder(): string {
+    try {
+      return normalizeArea(this.settings.github.siteFolder);
+    } catch {
+      return "";
+    }
   }
 
   /**
@@ -3061,6 +3118,24 @@ export default class VaultPublisherPlugin extends Plugin {
           ? `, ${result.assetsUnresolved.length} unresolved`
           : ""),
     );
+    // Said in a preview's report as well as a publish's: the preview is the
+    // main site alone, so a link into an extra publish is right and still
+    // leads nowhere here, and this is where somebody looks to find out why.
+    if (result.elsewhere.length) {
+      lines.push("Published separately, as extra publishes (left out of this site):");
+      for (const row of result.elsewhere) {
+        const at = row.at.replace(/^\/+|\/+$/g, "");
+        lines.push(
+          `- \`${row.folder}\` as "${row.name}", at ${at ? `${at}/` : "the root"}: ` +
+            `${row.leftOut} file(s) left out` +
+            (row.linkedFrom
+              ? `, linked from ${row.linkedFrom} page(s). In a preview those links ` +
+                "point where it will be on the site, which the preview does not hold"
+              : "") +
+            (row.alsoWhole ? '. Also named in "Publish folders whole", which it overrides' : ""),
+        );
+      }
+    }
     if (result.dependencies.files) {
       lines.push(
         `Left out as installed dependencies: ${result.dependencies.files} file(s) in ` +

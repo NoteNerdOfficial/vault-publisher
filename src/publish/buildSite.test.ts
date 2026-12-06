@@ -477,3 +477,31 @@ describe("asIsPageContent", () => {
     expect(published).not.toContain(target.sourcePath);
   });
 });
+
+describe("selectNotes, with an extra publish", () => {
+  const owned = [{ name: "Proto", folder: "notes/nested", at: "proto" }];
+
+  it("leaves the extra publish's folder out of the whole vault", () => {
+    const selected = selectNotes(stubApp(VAULT), config({ folder: "", publishedElsewhere: owned }));
+    expect(selected.map((f) => f.path)).not.toContain("notes/nested/deep.md");
+    expect(selected.map((f) => f.path)).toContain("notes/public.md");
+  });
+
+  it("wins over a scope aimed inside it", () => {
+    // Somebody naming the folder in both places has given it to the extra
+    // publish; a note in it is not the main site's to render.
+    const selected = selectNotes(
+      stubApp(VAULT),
+      config({ folder: "notes/nested", publishedElsewhere: owned }),
+    );
+    expect(selected).toEqual([]);
+  });
+
+  it("matches the folder whatever its case", () => {
+    const selected = selectNotes(
+      stubApp(VAULT),
+      config({ folder: "", publishedElsewhere: [{ name: "P", folder: "Notes/Nested", at: "p" }] }),
+    );
+    expect(selected.map((f) => f.path)).not.toContain("notes/nested/deep.md");
+  });
+});
