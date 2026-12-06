@@ -312,6 +312,15 @@ export interface WholeFolderContext {
    * a file that landed on top of one would replace a page with a download.
    */
   claimedBy: (url: string) => string | null;
+  /**
+   * Why a url cannot be published at all, or null.
+   *
+   * Defaults to `reservedPathReason`: the paths the main build writes
+   * itself. A folder published on its own (see `extraPublish.ts`) shares
+   * none of those, so it passes its own rule instead -- otherwise a
+   * prototype with its own `assets/site.css` could not be published.
+   */
+  reserved?: (url: string) => string | null;
 }
 
 /** Whether a path sits in one of the folders published whole. */
@@ -539,7 +548,7 @@ export function planWholeFolders(
 
     const url = wholeFolderUrl(file.path, entry, context.folder);
 
-    const reserved = reservedPathReason(url);
+    const reserved = (context.reserved ?? reservedPathReason)(url);
     if (reserved) {
       skip(`in ${entry.folder}, which is published whole, but ${reserved}`);
       continue;

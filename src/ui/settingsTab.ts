@@ -24,6 +24,7 @@ import {
 import { normalizeCustomCssPath } from "../publish/customCss";
 import { pagesAddress } from "../publish/siteFolder";
 import { normalizeArea } from "../github/treePlan";
+import { commandIdFor, problemsWith, type ExtraPublish } from "../publish/extraPublish";
 import {
   DEFAULT_OUTPUT_FOLDERS,
   isBuildOutput,
@@ -225,6 +226,7 @@ export interface SettingsHost {
       customCssPath?: string;
     };
     publishPassword: string;
+    extraPublishes: ExtraPublish[];
     commentOverlay: {
       enabled: boolean;
       onPublish: boolean;
@@ -272,6 +274,8 @@ export interface SettingsHost {
   /** Resolves to the authenticated login, or throws. */
   verifyToken(): Promise<string>;
   publish(): Promise<void>;
+  /** Publishes one extra publish, by its command id. */
+  publishExtra(id: string): Promise<void>;
   buildToPreview(): Promise<void>;
   /** Turns review comments into a note in the vault. */
   importReview(): Promise<void>;
@@ -1037,6 +1041,8 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
         }),
     );
     showAddress();
+
+    this.renderExtraPublishes(root);
 
     new Setting(root)
       .setName("Custom domain")
@@ -3294,6 +3300,113 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
    * which reads the panel's shape back through exactly those names -- so
    * the markup is the same markup, in a new wrapper.
    */
+  /*
+   * Extra publishes: a vault folder sent as it is into its own folder of the
+   * same site, on its own. One row each, with the address it lands at and
+   * anything that would stop it, kept up to date as the row is typed into.
+   */
+  private renderExtraPublishes(root: HTMLElement): void {
+    const host = this.host;
+    // Absent rather than empty in settings saved before this existed.
+    const rows = () => host.settings.extraPublishes ?? [];
+    const save = async (next: ExtraPublish[]) => {
+      host.settings.extraPublishes = next;
+      await host.saveSettings();
+    };
+
+    new Setting(root)
+      .setName("Extra publishes")
+      .setDesc(
+        "A vault folder, such as a prototype or a built app, sent as it is " +
+          "into its own folder of the same site, and published on its own: " +
+          "publishing it does not rebuild the vault, and publishing the vault " +
+          "leaves it alone. Each one gets a command, Publish <name>." +
+          (host.settings.publishPassword
+            ? " The site password does not lock these: anyone with the address can open them."
+            : ""),
+      )
+      .addButton((button) =>
+        button.setButtonText("Add").onClick(async () => {
+          await save([...rows(), { name: "", folder: "", at: "" }]);
+          this.display();
+        }),
+      );
+
+    rows().forEach((row, index) => {
+      const setting = new Setting(root);
+      setting.settingEl.addClass("osp-extra-publish");
+
+      const describe = () => {
+        const now = rows()[index];
+        if (!now) return;
+        setting.setName(now.name || "An extra publish with no name yet");
+        const problems = problemsWith(now, rows(), host.settings.github.siteFolder);
+        if (problems.length) {
+          setting.setDesc(problems.join(" "));
+          return;
+        }
+        const github = host.settings.github;
+        const folder = normalizeArea(now.at);
+        const url = pagesAddress({
+          apiBase: github.apiBase,
+          owner: github.owner,
+          repo: github.repo,
+          domain: host.settings.site.customDomain,
+          folder,
+        });
+        setting.setDesc(
+          `${now.folder}, published at ${url ?? (folder ? `${folder}/` : "the root")}`,
+        );
+      };
+      const change = async (patch: Partial<ExtraPublish>) => {
+        await save(rows().map((current, at) => (at === index ? { ...current, ...patch } : current)));
+        describe();
+      };
+
+      setting.addText((text) => {
+        text.inputEl.spellcheck = false;
+        text
+          .setPlaceholder("name")
+          .setValue(row.name)
+          .onChange(async (value) => change({ name: value.trim() }));
+      });
+      setting.addText((text) => {
+        text.inputEl.spellcheck = false;
+        new FolderSuggest(this.app, text.inputEl);
+        text
+          .setPlaceholder("vault folder, e.g. proto/dist")
+          .setValue(row.folder)
+          .onChange(async (value) => change({ folder: tidyPath(value) }));
+      });
+      setting.addText((text) => {
+        text.inputEl.spellcheck = false;
+        text
+          .setPlaceholder("site folder, e.g. checkout")
+          .setValue(row.at)
+          .onChange(async (value) => change({ at: value.trim() }));
+      });
+      setting.addExtraButton((button) =>
+        button
+          .setIcon("upload")
+          .setTooltip("Publish this now")
+          .onClick(() => {
+            const now = rows()[index];
+            if (now) void host.publishExtra(commandIdFor(now));
+          }),
+      );
+      setting.addExtraButton((button) =>
+        button
+          .setIcon("trash-2")
+          .setTooltip("Remove from this list (what is already published stays on the site)")
+          .onClick(async () => {
+            await save(rows().filter((_, at) => at !== index));
+            this.display();
+          }),
+      );
+      describe();
+    });
+  }
+
   private section(root: HTMLElement, name: string, openByDefault: boolean): HTMLElement {
     const details = root.createEl("details", { cls: "osp-section" });
     if (this.sectionState.get(name) ?? openByDefault) details.setAttribute("open", "");

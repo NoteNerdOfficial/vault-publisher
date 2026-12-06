@@ -81,6 +81,20 @@ export class GitHubError extends Error {
   }
 }
 
+/**
+ * The branch moved between preparing a publish and committing it.
+ *
+ * Its own class because it is the one failure with a specific remedy --
+ * nothing was committed, so publishing again is right -- and a 409 alone
+ * does not say it: Pages answers 409 too, after the commit has landed.
+ */
+export class BranchMovedError extends GitHubError {
+  constructor(message: string) {
+    super(message, 409, null);
+    this.name = "BranchMovedError";
+  }
+}
+
 export class GitHubClient {
   constructor(private readonly config: GitHubConfig) {}
 
@@ -384,10 +398,8 @@ export class GitHubClient {
       options.expectedHeadSha !== undefined &&
       options.expectedHeadSha !== headSha
     ) {
-      throw new GitHubError(
+      throw new BranchMovedError(
         `${branch} moved since this publish was prepared (expected ${options.expectedHeadSha ?? "no branch"}, found ${headSha ?? "no branch"}). Someone else may have published.`,
-        409,
-        null,
       );
     }
 
