@@ -103,3 +103,22 @@ describe("findPublishes", () => {
     expect(findPublishes([`co/${M}`, M, "x.html", `a/b/${M}`])).toEqual(["", "a/b", "co"]);
   });
 });
+
+describe("planArea, when the area's manifest is another publish's", () => {
+  const existing = [M, "index.html", "assets/site.css", `inner/${M}`, "inner/x.html"];
+
+  it("refuses everything in it, the root included", () => {
+    const plan = planArea(existing, "", ["index.html", M], true);
+    expect(plan.foreign).toEqual([M, "assets/site.css", "index.html"]);
+  });
+
+  it("still leaves a publish nested inside alone", () => {
+    const plan = planArea(existing, "", ["index.html", M], true);
+    expect(plan.foreign).not.toContain("inner/x.html");
+  });
+
+  it("refuses nothing at the root otherwise, as always", () => {
+    expect(planArea(existing, "", ["index.html", M]).foreign).toEqual([]);
+  });
+});
+

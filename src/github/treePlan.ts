@@ -107,12 +107,13 @@ export interface AreaPlan {
   /** Folders inside the area that belong to another publish, left alone. */
   claims: string[];
   /**
-   * Files already in a folder area that no publish of this folder put there:
-   * the folder holds files but no manifest of its own. Not empty means the
+   * Files already in the area that this publish did not put there: a folder
+   * area holding files but no manifest, or any area whose manifest names
+   * another publish. Not empty means the
    * commit must not happen, because those files are somebody else's -- most
    * often the root site's own, when the folder is one the root publishes
-   * into, like `assets`. Always empty for the root, whose rule has not
-   * changed: it owns whatever is not claimed.
+   * into, like `assets`. Empty for a root without another publish's
+   * manifest, whose rule has not changed: it owns whatever is not claimed.
    */
   foreign: string[];
   /**
@@ -135,6 +136,11 @@ export function planArea(
   existing: Iterable<string>,
   area: string,
   written: Iterable<string>,
+  /**
+   * The area's manifest is another publish's, so everything in it is that
+   * publish's: a publish moved to where another one was.
+   */
+  ownedByAnother = false,
 ): AreaPlan {
   const existingPaths = [...existing];
   const claims = findClaims(existingPaths, area);
@@ -149,7 +155,7 @@ export function planArea(
 
   const ownManifest = inArea(area, MANIFEST_PATH);
   const foreign =
-    area && !existingPaths.includes(ownManifest)
+    ownedByAnother || (area && !existingPaths.includes(ownManifest))
       ? existingPaths.filter((path) => isWithin(path, area) && !claimed(path)).sort()
       : [];
 

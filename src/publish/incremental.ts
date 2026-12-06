@@ -36,6 +36,35 @@ export interface Manifest {
   version: 1;
   /** Published path to a hash of the bytes last published there. */
   files: Record<string, string>;
+  /**
+   * Which publish wrote it: `MAIN_PUBLISH`, or an extra publish's command
+   * id. Absent from a manifest written before publishes were told apart,
+   * which only the main site wrote.
+   */
+  publish?: string;
+}
+
+/** What the main site's manifest names as its publish. */
+export const MAIN_PUBLISH = "main";
+
+/**
+ * Which publish a manifest on the branch belongs to.
+ *
+ * `undefined` when there is none to read, or it cannot be read: a damaged
+ * manifest still claims its folder (see `github/treePlan.ts`) but says
+ * nothing about whose it is, and its owner's next publish re-uploads
+ * everything, as it always has. A readable manifest without a name is
+ * the main site's, from before the name was written.
+ */
+export function manifestOwner(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Partial<Manifest> | null;
+    if (parsed?.version !== 1 || typeof parsed.files !== "object") return undefined;
+    return typeof parsed.publish === "string" && parsed.publish ? parsed.publish : MAIN_PUBLISH;
+  } catch {
+    return undefined;
+  }
 }
 
 export function emptyManifest(): Manifest {
@@ -49,7 +78,11 @@ export function parseManifest(raw: string | null): Manifest {
     if (parsed?.version !== 1 || typeof parsed.files !== "object") {
       return emptyManifest();
     }
-    return { version: 1, files: parsed.files ?? {} };
+    return {
+      version: 1,
+      files: parsed.files ?? {},
+      ...(typeof parsed.publish === "string" ? { publish: parsed.publish } : {}),
+    };
   } catch {
     // A corrupt manifest must cost a full upload, never a wrong diff.
     return emptyManifest();

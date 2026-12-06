@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // package, which has no such export. The alias points at this same file, so
 // the client under test and this import share one module instance.
 import { setRequestUrl } from "../../test/obsidian-stub";
-import { FolderTakenError, GitHubClient, GitHubError } from "./client";
+import { FolderTakenError, GitHubClient, GitHubError, noreplyAddress } from "./client";
 
 interface Call {
   method: string;
@@ -46,6 +46,9 @@ function fakeHttp(
   return { calls, restore };
 }
 
+/** The account the fakes answer `GET /user` with. */
+const VIEWER = { login: "someone", id: 123 };
+
 /**
  * Answers the three reads a commit makes of a branch: its ref, the tip
  * commit, and that commit's tree listing. `files` is what the branch holds,
@@ -57,6 +60,7 @@ function branchGet(
   files: Record<string, string> = {},
   truncated = false,
 ) {
+  if (call.url.endsWith("/user")) return { json: VIEWER };
   if (call.url.includes("/git/commits/")) return { json: { tree: { sha: `tree-of-${head}` } } };
   if (call.url.includes("/git/trees/")) {
     return {
@@ -482,6 +486,7 @@ describe("commitFiles areas", () => {
 
   it("starts a new branch with no base tree and nothing to delete", async () => {
     const http = fakeHttp((call) => {
+      if (call.url.endsWith("/user")) return { json: VIEWER };
       if (call.method === "GET") return { status: 404, json: { message: "Not Found" } };
       if (call.url.includes("/git/blobs")) return { json: { sha: "b" } };
       if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
@@ -550,6 +555,24 @@ describe("commitFiles areas", () => {
 
     expect(written(http.calls)).toEqual(["old/a.html"]);
     expect(deleted(http.calls)).toEqual(["old/b.png"]);
+  });
+
+  it("refuses a folder whose manifest names another publish, until taken over", async () => {
+    const http = areaHttp({ "old/.vault-publisher-manifest.json": "m", "old/a.html": "a" });
+    restore = http.restore;
+    const commit = (takeOver: boolean) =>
+      client().commitFiles({
+        branch: "gh-pages",
+        message: "m",
+        area: "old",
+        ownedByAnother: true,
+        takeOver,
+        files: [{ path: "b.html", content: "<p>b</p>" }],
+      });
+
+    await expect(commit(false)).rejects.toBeInstanceOf(FolderTakenError);
+    await commit(true);
+    expect(deleted(http.calls)).toContain("old/a.html");
   });
 
   it("says which folder and files, in a form a caller can ask about", async () => {
@@ -930,5 +953,80 @@ describe("turning Pages on", () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe("who a publish commit names", () => {
+  it("is the account's login at its noreply address, as author and committer", async () => {
+    const http = fakeHttp((call) => {
+      if (call.method === "GET") return branchGet(call, "head1");
+      if (call.url.includes("/git/blobs")) return { json: { sha: "b" } };
+      if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
+      if (call.url.includes("/git/commits")) return { json: { sha: "commit1" } };
+      return { json: {} };
+    });
+    restore = http.restore;
+
+    await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      files: [{ path: "index.html", content: "<p>x</p>" }],
+    });
+
+    const commit = http.calls.find((c) => c.method === "POST" && c.url.endsWith("/git/commits"));
+    const who = { name: "someone", email: "123+someone@users.noreply.github.com" };
+    expect(commit?.body).toMatchObject({ author: who, committer: who });
+  });
+
+  it("commits nothing when the account cannot be read", async () => {
+    const http = fakeHttp((call) => {
+      if (call.url.endsWith("/user")) return { status: 401, json: { message: "Bad credentials" } };
+      if (call.method === "GET") return branchGet(call, "head1");
+      if (call.url.includes("/git/blobs")) return { json: { sha: "b" } };
+      if (call.url.includes("/git/trees")) return { json: { sha: "tree1" } };
+      return { json: { sha: "commit1" } };
+    });
+    restore = http.restore;
+
+    await expect(
+      client().commitFiles({
+        branch: "gh-pages",
+        message: "m",
+        files: [{ path: "index.html", content: "<p>x</p>" }],
+      }),
+    ).rejects.toThrow();
+    expect(http.calls.some((c) => c.method === "POST" && c.url.endsWith("/git/commits"))).toBe(false);
+  });
+
+  it("asks for the account once per client", async () => {
+    const http = fakeHttp(() => ({ json: VIEWER }));
+    restore = http.restore;
+    const c = client();
+    await c.getViewer();
+    await c.commitIdentity();
+    expect(http.calls.filter((call) => call.url.endsWith("/user"))).toHaveLength(1);
+  });
+});
+
+describe("noreplyAddress", () => {
+  it("is github.com's form for github.com", () => {
+    expect(noreplyAddress({ login: "a", id: 7 }, "https://api.github.com")).toBe(
+      "7+a@users.noreply.github.com",
+    );
+  });
+
+  it("follows the host of a server of one's own", () => {
+    expect(noreplyAddress({ login: "a", id: 7 }, "https://git.example.test/api/v3")).toBe(
+      "7+a@users.noreply.git.example.test",
+    );
+    expect(noreplyAddress({ login: "a", id: 7 }, "https://api.corp.ghe.example")).toBe(
+      "7+a@users.noreply.corp.ghe.example",
+    );
+  });
+
+  it("uses the login alone without an id", () => {
+    expect(noreplyAddress({ login: "a" }, "https://api.github.com")).toBe(
+      "a@users.noreply.github.com",
+    );
   });
 });

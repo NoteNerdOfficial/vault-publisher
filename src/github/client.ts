@@ -120,6 +120,34 @@ export class FolderTakenError extends Error {
   }
 }
 
+/** What `GET /user` answers that a publish uses. */
+export interface Viewer {
+  login: string;
+  /** The account's number, which GitHub's noreply addresses begin with. */
+  id?: number;
+}
+
+/**
+ * The account's GitHub noreply address, which GitHub ties to the account
+ * without showing anyone a real one.
+ *
+ * On github.com it is `<id>+<login>@users.noreply.github.com`. On a server of
+ * its own the domain follows the server's host -- the API's host with any
+ * leading `api.` dropped -- which is GitHub's pattern there as well. Without
+ * an id it falls back to the login alone, which GitHub also accepts.
+ */
+export function noreplyAddress(viewer: Viewer, apiBase: string): string {
+  let host = "github.com";
+  try {
+    const url = new URL(apiBase);
+    host = url.hostname === "api.github.com" ? "github.com" : url.hostname.replace(/^api\./, "");
+  } catch {
+    // An unreadable base reached GitHub anyway to get here; github.com it is.
+  }
+  const local = typeof viewer.id === "number" ? `${viewer.id}+${viewer.login}` : viewer.login;
+  return `${local}@users.noreply.${host}`;
+}
+
 export class GitHubClient {
   constructor(private readonly config: GitHubConfig) {}
 
@@ -411,6 +439,11 @@ export class GitHubClient {
      */
     takeOver?: boolean;
     /**
+     * The area's manifest names another publish, so its files are that
+     * publish's and are refused like any others this one did not put there.
+     */
+    ownedByAnother?: boolean;
+    /**
      * Called as each file's content is uploaded.
      *
      * A publish of a whole vault uploads one blob per changed file, in order,
@@ -455,7 +488,7 @@ export class GitHubClient {
       }
       baseTree = listing.treeSha;
       const paths = [...listing.blobs.keys()];
-      plan = planArea(paths, area, written);
+      plan = planArea(paths, area, written, options.ownedByAnother);
       otherPublishes = findPublishes(paths).filter((folder) => !isWithin(folder, area));
       if (wantsNojekyll) {
         nojekyll = listing.blobs.has(".nojekyll")
@@ -514,10 +547,13 @@ export class GitHubClient {
       tree,
     });
 
+    const identity = await this.commitIdentity();
     const commit = await this.request<{ sha: string }>("POST", `${base}/git/commits`, {
       message,
       tree: created.sha,
       parents: headSha ? [headSha] : [],
+      author: identity,
+      committer: identity,
     });
 
     if (headSha) {
@@ -632,9 +668,37 @@ export class GitHubClient {
     }
   }
 
-  /** The authenticated user, used to confirm the token and fill in the owner. */
-  async getViewer(): Promise<{ login: string }> {
-    return this.request<{ login: string }>("GET", "/user");
+  private viewer: Promise<Viewer> | null = null;
+
+  /**
+   * The authenticated user, used to confirm the token and fill in the owner.
+   * Asked once per client: a publish asks before it starts and again when it
+   * commits, and the answer cannot change in between.
+   */
+  async getViewer(): Promise<Viewer> {
+    if (!this.viewer) {
+      const asking = this.request<Viewer>("GET", "/user");
+      this.viewer = asking;
+      // A failure is not remembered, so a retry asks again.
+      asking.catch(() => {
+        if (this.viewer === asking) this.viewer = null;
+      });
+    }
+    return this.viewer;
+  }
+
+  /**
+   * Who a publish commit says made it: the account's login, at its noreply
+   * address.
+   *
+   * Named outright because a commit made through the API without an author
+   * gets the account's own email, unless the account has turned on email
+   * privacy -- and a publish commit is public as soon as the repository is.
+   * The login rather than the profile name, which is often a legal name.
+   */
+  async commitIdentity(): Promise<{ name: string; email: string }> {
+    const viewer = await this.getViewer();
+    return { name: viewer.login, email: noreplyAddress(viewer, this.config.apiBase) };
   }
 
   // -- issues --------------------------------------------------------------

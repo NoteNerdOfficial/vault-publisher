@@ -24,7 +24,9 @@ import { pruneStale } from "./publish/prune";
 import { DEFAULT_THEME } from "./publish/themes";
 import { normalizeCustomCssPath } from "./publish/customCss";
 import {
+  MAIN_PUBLISH,
   MANIFEST_PATH,
+  manifestOwner,
   diffAgainstManifest,
   parseManifest,
   type Manifest,
@@ -149,7 +151,7 @@ import {
 } from "./publish/htmlFiles";
 import { inArea, normalizeArea } from "./github/treePlan";
 import { dropRootOnlyFiles } from "./publish/siteFolder";
-import { confirmTakeover } from "./ui/confirmTakeover";
+import { confirmRemoveOldCopy, confirmTakeover } from "./ui/confirmTakeover";
 import {
   commandIdFor,
   parseExtraPublishes,
@@ -2672,6 +2674,7 @@ export default class VaultPublisherPlugin extends Plugin {
         message: `Publish ${result.pages.length} pages from Obsidian`,
         say,
         log,
+        owner: MAIN_PUBLISH,
         /*
          * A site that was locked and is not any more still has a worker
          * registered in every browser that unlocked it, and a browser keeps a
@@ -2830,6 +2833,7 @@ export default class VaultPublisherPlugin extends Plugin {
         message: `Publish ${row.name} from Obsidian`,
         say,
         log,
+        owner: id,
         protectMainSite: true,
       });
     } catch (e) {
@@ -2945,6 +2949,12 @@ export default class VaultPublisherPlugin extends Plugin {
       message: string;
       say: (line: string) => void;
       log: string[];
+      /**
+       * Which publish this is, written into its manifest: `MAIN_PUBLISH` or
+       * an extra publish's command id. How a folder another publish left
+       * behind, or one this publish used to be in, is told apart.
+       */
+      owner: string;
       /** Runs once the last manifest is read, before anything is compared. */
       beforeDiff?: (previous: Manifest) => void;
       /**
@@ -2973,6 +2983,11 @@ export default class VaultPublisherPlugin extends Plugin {
       client.getTreeBlobs(github.branch, area),
     ]);
     const previous = parseManifest(previousRaw);
+    // Whose the area is now. Another publish's, and every file in it is
+    // that publish's until someone says otherwise -- including the hashes,
+    // which only describe what it sent.
+    const holder = manifestOwner(previousRaw);
+    const ownedByAnother = holder !== undefined && holder !== options.owner;
     options.beforeDiff?.(previous);
 
     const diff = diffAgainstManifest(built, previous, existingBlobs);
@@ -2981,7 +2996,7 @@ export default class VaultPublisherPlugin extends Plugin {
       ...built,
       {
         path: MANIFEST_PATH,
-        content: JSON.stringify(diff.next, null, 0),
+        content: JSON.stringify({ ...diff.next, publish: options.owner }, null, 0),
       },
     ];
 
@@ -2991,7 +3006,13 @@ export default class VaultPublisherPlugin extends Plugin {
           (diff.removed.length ? `, ${diff.removed.length} removed` : ""),
       );
     }
-    if (diff.changed.length === 0 && diff.removed.length === 0 && previousRaw) {
+    // Up to date only if the manifest already says whose it is: one written
+    // before it did is rewritten once, to say so.
+    if (
+      diff.changed.length === 0 &&
+      diff.removed.length === 0 &&
+      previous.publish === options.owner
+    ) {
       say("nothing to publish: the site is already up to date");
       return;
     }
@@ -3004,6 +3025,7 @@ export default class VaultPublisherPlugin extends Plugin {
         area,
         ensureRootNojekyll: Boolean(area),
         takeOver,
+        ownedByAnother,
         expectedHeadSha: baseSha,
         // One request per changed file, so a whole-vault publish is a few
         // hundred of them. Said through `progress` rather than `say`, which
@@ -3035,11 +3057,15 @@ export default class VaultPublisherPlugin extends Plugin {
           return;
         }
       }
-      if (!(await confirmTakeover(this.app, e.area, e.files))) {
-        say(`ABORTED: ${e.area}/ was left as it was. Nothing was committed.`);
+      const by = ownedByAnother && holder ? this.publishName(holder) : undefined;
+      if (!(await confirmTakeover(this.app, e.area, e.files, by))) {
+        say(`ABORTED: ${e.area ? `${e.area}/` : "the root"} was left as it was. Nothing was committed.`);
         return;
       }
-      say(`replacing ${e.files.length} file(s) already in ${e.area}/`);
+      say(
+        `replacing ${e.files.length} file(s) already in ` +
+          `${e.area ? `${e.area}/` : "the root"}${by ? `, published there by ${by}` : ""}`,
+      );
       commit = await commitWith(true);
     }
     say(`committed ${commit.commitSha.slice(0, 7)} to ${github.branch}`);
@@ -3070,13 +3096,21 @@ export default class VaultPublisherPlugin extends Plugin {
       );
     }
 
+    await this.offerToRemoveOldCopies(client, {
+      owner: options.owner,
+      folders: [...commit.leftAlone, ...commit.otherPublishes].filter((f) => f !== area),
+      say,
+    });
+
     const pages = await this.servePages(client, github.branch, say);
-    if (pages) {
-      say(`pages: ${pages.html_url ?? pages.url} (${pages.status ?? "building"})`);
-    }
+    // The address of what this publish sent, so the folder for one in a
+    // folder: Pages' own address is the root, which is someone else's.
     const siteUrl = pages?.html_url
       ? `${pages.html_url.replace(/\/*$/, "/")}${area ? `${area}/` : ""}`
       : "(see repo settings)";
+    if (pages) {
+      say(`pages: ${pages.html_url ? siteUrl : pages.url} (${pages.status ?? "building"})`);
+    }
     log.push(`\nSite URL: ${siteUrl}`);
   }
 
@@ -3094,6 +3128,57 @@ export default class VaultPublisherPlugin extends Plugin {
    * Nothing here throws: by now the files are committed, and a publish that
    * succeeded must not read as one that failed (see `enablePages`).
    */
+  /** A publish as a person would name it, from what its manifest says. */
+  private publishName(owner: string): string {
+    if (owner === MAIN_PUBLISH) return "the main site";
+    const row = this.settings.extraPublishes.find((r) => commandIdFor(r) === owner);
+    return row ? `"${row.name}"` : `an extra publish no longer in settings (${owner})`;
+  }
+
+  /**
+   * After a commit: any other folder on the branch whose manifest names this
+   * publish is where it used to be, before its site folder changed. Nothing
+   * else will ever remove it -- every publish, this one included, leaves a
+   * claimed folder alone -- so it is offered here, once per folder per
+   * publish, and kept unless the answer is yes.
+   *
+   * Nothing here throws: the publish has landed, and declining or failing
+   * to tidy up after it must not read as the publish failing.
+   */
+  private async offerToRemoveOldCopies(
+    client: GitHubClient,
+    options: { owner: string; folders: string[]; say: (line: string) => void },
+  ): Promise<void> {
+    const { branch } = this.settings.github;
+    const { say } = options;
+    for (const folder of [...new Set(options.folders)].sort()) {
+      try {
+        const raw = await client.readFile(branch, inArea(folder, MANIFEST_PATH));
+        if (manifestOwner(raw) !== options.owner) continue;
+        const where = folder ? `${folder}/` : "the root";
+        if (!(await confirmRemoveOldCopy(this.app, folder))) {
+          say(`kept the old copy of this publish at ${where}`);
+          continue;
+        }
+        const removed = await client.commitFiles({
+          branch,
+          message: `Remove the old copy at ${where} after it moved`,
+          files: [],
+          area: folder,
+        });
+        say(
+          `removed the old copy at ${where} (${removed.deleted} file(s)), ` +
+            `committed ${removed.commitSha.slice(0, 7)}`,
+        );
+      } catch (e) {
+        say(
+          `WARNING: could not remove the old copy at ${folder ? `${folder}/` : "the root"}: ` +
+            (e instanceof Error ? e.message : String(e)),
+        );
+      }
+    }
+  }
+
   private async servePages(
     client: GitHubClient,
     branch: string,
