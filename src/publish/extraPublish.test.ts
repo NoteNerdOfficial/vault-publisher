@@ -67,6 +67,16 @@ describe("problemsWith", () => {
     expect(problemsWith(b, [a, b], "")).toHaveLength(2);
   });
 
+  it("refuses two rows sending the same or nested vault folders", () => {
+    const a = row("A", "proto/dist", "a");
+    const same = row("B", "Proto/Dist", "b");
+    const inner = row("C", "proto/dist/sub", "c");
+    expect(problemsWith(same, [a, same], "")[0]).toContain("overlaps");
+    expect(problemsWith(inner, [a, inner], "")[0]).toContain("overlaps");
+    const apart = row("D", "proto/other", "d");
+    expect(problemsWith(apart, [a, apart], "")).toEqual([]);
+  });
+
   it("refuses a site folder that climbs out", () => {
     const r = row("A", "f", "../x");
     expect(problemsWith(r, [r], "")[0]).toContain("not a folder path");

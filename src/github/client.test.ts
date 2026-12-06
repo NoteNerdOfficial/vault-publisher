@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // package, which has no such export. The alias points at this same file, so
 // the client under test and this import share one module instance.
 import { setRequestUrl } from "../../test/obsidian-stub";
-import { GitHubClient, GitHubError } from "./client";
+import { FolderTakenError, GitHubClient, GitHubError } from "./client";
 
 interface Call {
   method: string;
@@ -534,6 +534,35 @@ describe("commitFiles areas", () => {
     expect((error as Error).message).toContain("assets/site.css");
     expect((error as Error).message).toContain("Nothing was committed");
     expect(http.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("takes a folder over when asked, deleting what was there", async () => {
+    const http = areaHttp({ ".vault-publisher-manifest.json": "m", "old/a.html": "a", "old/b.png": "b" });
+    restore = http.restore;
+
+    await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      area: "old",
+      takeOver: true,
+      files: [{ path: "a.html", content: "<p>new</p>" }],
+    });
+
+    expect(written(http.calls)).toEqual(["old/a.html"]);
+    expect(deleted(http.calls)).toEqual(["old/b.png"]);
+  });
+
+  it("says which folder and files, in a form a caller can ask about", async () => {
+    const http = areaHttp({ "old/a.html": "a" });
+    restore = http.restore;
+
+    const error = await client()
+      .commitFiles({ branch: "gh-pages", message: "m", area: "old", files: [] })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(FolderTakenError);
+    expect((error as FolderTakenError).area).toBe("old");
+    expect((error as FolderTakenError).files).toEqual(["old/a.html"]);
   });
 
   it("names the other publishes on the branch", async () => {

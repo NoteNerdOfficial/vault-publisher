@@ -132,6 +132,7 @@ import {
   GITHUB_COM_API,
   GitHubClient,
   BranchMovedError,
+  FolderTakenError,
   GitHubError,
   type PagesInfo,
   type PublishFile,
@@ -140,9 +141,15 @@ import {
 import { callMethod, prop } from "./platform/dynamic";
 import { parseExcludeFolders } from "./publish/excludeFolders";
 import { wholeFolderUrl } from "./publish/wholeFolders";
-import { baseHref, baseHrefHazard, isHtmlFilePath } from "./publish/htmlFiles";
+import {
+  baseHref,
+  baseHrefHazard,
+  isHtmlFilePath,
+  reservedPathReason,
+} from "./publish/htmlFiles";
 import { inArea, normalizeArea } from "./github/treePlan";
 import { dropRootOnlyFiles } from "./publish/siteFolder";
+import { confirmTakeover } from "./ui/confirmTakeover";
 import {
   commandIdFor,
   parseExtraPublishes,
@@ -2823,6 +2830,7 @@ export default class VaultPublisherPlugin extends Plugin {
         message: `Publish ${row.name} from Obsidian`,
         say,
         log,
+        protectMainSite: true,
       });
     } catch (e) {
       this.reportPublishFailure(e, log, say);
@@ -2939,6 +2947,12 @@ export default class VaultPublisherPlugin extends Plugin {
       log: string[];
       /** Runs once the last manifest is read, before anything is compared. */
       beforeDiff?: (previous: Manifest) => void;
+      /**
+       * For an extra publish: refuse to take over files that are the main
+       * site's own stylesheets, scripts and fonts, whatever the answer would
+       * be. Replacing those breaks the main site at once.
+       */
+      protectMainSite?: boolean;
     },
   ): Promise<void> {
     const { github } = this.settings;
@@ -2982,20 +2996,52 @@ export default class VaultPublisherPlugin extends Plugin {
       return;
     }
 
-    const commit = await client.commitFiles({
-      branch: github.branch,
-      message: options.message,
-      files,
-      area,
-      ensureRootNojekyll: Boolean(area),
-      expectedHeadSha: baseSha,
-      // One request per changed file, so a whole-vault publish is a few
-      // hundred of them. Said through `progress` rather than `say`, which
-      // would put a few hundred notices on screen.
-      onProgress: (done, total, path) => {
-        this.progress?.(`Uploading ${path}`, done, total);
-      },
-    });
+    const commitWith = (takeOver: boolean) =>
+      client.commitFiles({
+        branch: github.branch,
+        message: options.message,
+        files,
+        area,
+        ensureRootNojekyll: Boolean(area),
+        takeOver,
+        expectedHeadSha: baseSha,
+        // One request per changed file, so a whole-vault publish is a few
+        // hundred of them. Said through `progress` rather than `say`, which
+        // would put a few hundred notices on screen.
+        onProgress: (done, total, path) => {
+          this.progress?.(`Uploading ${path}`, done, total);
+        },
+      });
+
+    let commit;
+    try {
+      commit = await commitWith(false);
+    } catch (e) {
+      if (!(e instanceof FolderTakenError)) throw e;
+      // A question, not a failure: the folder holds files nobody here put
+      // there, which is most often the main site's old copy of this.
+      if (options.protectMainSite) {
+        const main = this.mainSiteFolder();
+        const own = e.files.filter((path) => {
+          if (main && !path.startsWith(`${main}/`)) return false;
+          return reservedPathReason(main ? path.slice(main.length + 1) : path) !== null;
+        });
+        if (own.length) {
+          say(
+            `ABORTED: ${e.area}/ holds the main site's own files (${own.slice(0, 3).join(", ")}` +
+              `${own.length > 3 ? ", ..." : ""}), which this publish must not replace -- ` +
+              "choose another site folder. Nothing was committed.",
+          );
+          return;
+        }
+      }
+      if (!(await confirmTakeover(this.app, e.area, e.files))) {
+        say(`ABORTED: ${e.area}/ was left as it was. Nothing was committed.`);
+        return;
+      }
+      say(`replacing ${e.files.length} file(s) already in ${e.area}/`);
+      commit = await commitWith(true);
+    }
     say(`committed ${commit.commitSha.slice(0, 7)} to ${github.branch}`);
     // Folders another publish owns. Said, because "the site kept a folder
     // I did not publish" should never be a surprise.

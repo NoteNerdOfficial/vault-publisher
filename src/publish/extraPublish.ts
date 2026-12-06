@@ -118,6 +118,23 @@ export function problemsWith(
   if (row.name && others.some((other) => commandIdFor(other) === commandIdFor(row))) {
     problems.push(`Another extra publish is called "${row.name}" too.`);
   }
+  // One vault folder, one owner: links to its pages can only go to one
+  // address, and the main site has to know whose folder it left out.
+  const mine = row.folder.toLowerCase();
+  const sharing = others.find((other) => {
+    const theirs = other.folder.toLowerCase();
+    return (
+      mine &&
+      theirs &&
+      (mine === theirs || mine.startsWith(`${theirs}/`) || theirs.startsWith(`${mine}/`))
+    );
+  });
+  if (sharing) {
+    problems.push(
+      `"${sharing.name || "Another extra publish"}" sends ${sharing.folder} already, ` +
+        "which overlaps this folder.",
+    );
+  }
   if (
     others.some((other) => {
       try {

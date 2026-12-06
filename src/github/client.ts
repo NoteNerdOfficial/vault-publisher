@@ -95,6 +95,31 @@ export class BranchMovedError extends GitHubError {
   }
 }
 
+/**
+ * A publish into a folder that already holds files no publish to that
+ * folder put there. Nothing was committed.
+ *
+ * Its own class because it is a question rather than a dead end: the files
+ * are most often the main site's old copy of what is now published on its
+ * own, and the caller can offer to take the folder over (`takeOver`).
+ */
+export class FolderTakenError extends Error {
+  constructor(
+    readonly area: string,
+    /** Branch paths already in the folder. */
+    readonly files: string[],
+  ) {
+    const shown = files.slice(0, 5).join(", ");
+    const more = files.length > 5 ? `, and ${files.length - 5} more` : "";
+    super(
+      `${area}/ already holds ${files.length} file(s) that no publish to ` +
+        `${area}/ put there (${shown}${more}), and publishing there would ` +
+        "delete them. Choose another site folder. Nothing was committed.",
+    );
+    this.name = "FolderTakenError";
+  }
+}
+
 export class GitHubClient {
   constructor(private readonly config: GitHubConfig) {}
 
@@ -380,6 +405,12 @@ export class GitHubClient {
      */
     ensureRootNojekyll?: boolean;
     /**
+     * Publish into a folder that holds files no publish to it put there,
+     * deleting them. Only after somebody has been asked: without it that
+     * case is a `FolderTakenError` and nothing is committed.
+     */
+    takeOver?: boolean;
+    /**
      * Called as each file's content is uploaded.
      *
      * A publish of a whole vault uploads one blob per changed file, in order,
@@ -433,14 +464,8 @@ export class GitHubClient {
             ? "missing"
             : "added";
       }
-      if (plan.foreign.length) {
-        const shown = plan.foreign.slice(0, 5).join(", ");
-        const more = plan.foreign.length > 5 ? `, and ${plan.foreign.length - 5} more` : "";
-        throw new Error(
-          `${area}/ already holds ${plan.foreign.length} file(s) that no publish ` +
-            `to ${area}/ put there (${shown}${more}), and publishing there would ` +
-            "delete them. Choose another site folder. Nothing was committed.",
-        );
+      if (plan.foreign.length && !options.takeOver) {
+        throw new FolderTakenError(area, plan.foreign);
       }
       if (plan.intrusions.length) {
         const { claims, intrusions } = plan;
