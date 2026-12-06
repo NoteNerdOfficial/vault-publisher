@@ -468,7 +468,60 @@ describe("commitFiles areas", () => {
     expect(http.calls.every((c) => c.method === "GET")).toBe(true);
   });
 
-  it("refuses a truncated listing, before sending anything", async () => {
+  it("lists a branch too big for one answer folder by folder, claims and all", async () => {
+    // The recursive listing of the root is cut short; its own level and
+    // each folder, listed apart, are not.
+    const http = fakeHttp((call) => {
+      const url = call.url;
+      if (call.method === "GET") {
+        if (url.endsWith("/user")) return { json: VIEWER };
+        if (url.includes("/git/trees/root-tree?recursive=1")) {
+          return { json: { tree: [{ path: "index.html", type: "blob", sha: "s-index" }], truncated: true } };
+        }
+        if (url.endsWith("/git/trees/root-tree")) {
+          return {
+            json: {
+              tree: [
+                { path: "index.html", type: "blob", sha: "s-index" },
+                { path: "old.html", type: "blob", sha: "s-old" },
+                { path: "checkout", type: "tree", sha: "co-tree" },
+              ],
+            },
+          };
+        }
+        if (url.includes("/git/trees/co-tree?recursive=1")) {
+          return {
+            json: {
+              tree: [
+                { path: "index.html", type: "blob", sha: "s-co" },
+                { path: ".vault-publisher-manifest.json", type: "blob", sha: "s-co-m" },
+              ],
+            },
+          };
+        }
+        if (url.includes("/git/commits/")) return { json: { tree: { sha: "root-tree" } } };
+        return { json: { object: { sha: "head" } } };
+      }
+      if (url.includes("/git/blobs")) return { json: { sha: "new-blob" } };
+      if (url.includes("/git/trees")) return { json: { sha: "tree1" } };
+      if (url.includes("/git/commits")) return { json: { sha: "commit1" } };
+      return { json: {} };
+    });
+    restore = http.restore;
+
+    const result = await client().commitFiles({
+      branch: "gh-pages",
+      message: "m",
+      files: [{ path: "index.html", content: "<p>new</p>" }],
+    });
+
+    // The claim was found inside the folder listed apart, so checkout/ is
+    // kept, and the root file the build no longer makes is deleted.
+    expect(result.leftAlone).toEqual(["checkout"]);
+    expect(deleted(http.calls)).toEqual(["old.html"]);
+  });
+
+  it("refuses a listing still cut short folder by folder, before sending anything", async () => {
     const http = areaHttp(ON_BRANCH, true);
     restore = http.restore;
 

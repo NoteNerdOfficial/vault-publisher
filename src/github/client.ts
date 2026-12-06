@@ -386,8 +386,10 @@ export class GitHubClient {
    * only the files written and the files to delete. A path the listing did
    * not cover is therefore kept rather than lost, which is the safe way for
    * a listing to be wrong. The listing must still be complete, because a
-   * claim it missed is a folder whose files would be deleted, so a
-   * truncated listing stops the publish before anything is written.
+   * claim it missed is a folder whose files would be deleted. A branch too
+   * big for one listing is listed folder by folder (`walkTree`); only one
+   * that cannot be listed whole even so stops the publish, before anything
+   * is written.
    *
    * **Every file's content goes up as its own blob, and the tree carries
    * nothing but shas.** Text used to travel inline in the tree request
@@ -481,9 +483,9 @@ export class GitHubClient {
       const listing = await this.listTree(headSha);
       if (listing.truncated) {
         throw new Error(
-          `${branch} holds more files than GitHub will list in one answer, so ` +
-            "this publish cannot tell which of them belong to another publish. " +
-            "Nothing was committed.",
+          `A folder on ${branch} holds more files than GitHub will list in one ` +
+            "answer, even listed on its own, so this publish cannot tell which of " +
+            "them belong to another publish. Nothing was committed.",
         );
       }
       baseTree = listing.treeSha;
@@ -600,18 +602,57 @@ export class GitHubClient {
       "GET",
       `${base}/git/commits/${commitSha}`,
     );
-    const tree = await this.request<{
-      tree: { path: string; type: string; sha: string }[];
-      truncated?: boolean;
-    }>("GET", `${base}/git/trees/${commit.tree.sha}?recursive=1`);
-
     const blobs = new Map<string, string>();
-    for (const entry of tree.tree) {
-      if (entry.type === "blob") blobs.set(entry.path, entry.sha);
-    }
-    const listing = { treeSha: commit.tree.sha, blobs, truncated: Boolean(tree.truncated) };
+    const complete = await this.walkTree(commit.tree.sha, "", blobs);
+    const listing = { treeSha: commit.tree.sha, blobs, truncated: !complete };
     this.listings.set(commitSha, listing);
     return listing;
+  }
+
+  /**
+   * Every file under one tree, added to `blobs` with `prefix` in front.
+   * Answers whether the listing is complete.
+   *
+   * One recursive request when GitHub will answer it whole, which is every
+   * site but the largest: it stops at about 100,000 entries or 7 MB and says
+   * `truncated`. Then this level is listed on its own and each folder in it
+   * is walked the same way, so only a folder too big to list whole is split
+   * again. Incomplete only when a single folder holds more entries than
+   * GitHub lists at once, which nothing here can get around.
+   *
+   * A truncated listing used to be harmless -- a missing file was only
+   * uploaded again -- but a commit now decides what to delete from it, so a
+   * large site would otherwise not publish at all.
+   */
+  private async walkTree(
+    treeSha: string,
+    prefix: string,
+    blobs: Map<string, string>,
+  ): Promise<boolean> {
+    type Listing = { tree: { path: string; type: string; sha: string }[]; truncated?: boolean };
+    const base = `/repos/${this.config.owner}/${this.config.repo}`;
+    const add = (listing: Listing) => {
+      for (const entry of listing.tree) {
+        if (entry.type === "blob") blobs.set(`${prefix}${entry.path}`, entry.sha);
+      }
+    };
+
+    const whole = await this.request<Listing>("GET", `${base}/git/trees/${treeSha}?recursive=1`);
+    if (!whole.truncated) {
+      add(whole);
+      return true;
+    }
+
+    const level = await this.request<Listing>("GET", `${base}/git/trees/${treeSha}`);
+    add(level);
+    let complete = !level.truncated;
+    // One folder at a time: a site this size is already near the hourly
+    // request budget, and the walk is a few requests next to its uploads.
+    for (const entry of level.tree) {
+      if (entry.type !== "tree") continue;
+      if (!(await this.walkTree(entry.sha, `${prefix}${entry.path}/`, blobs))) complete = false;
+    }
+    return complete;
   }
 
   /**
