@@ -274,6 +274,8 @@ export interface SettingsHost {
   /** Resolves to the authenticated login, or throws. */
   verifyToken(): Promise<string>;
   publish(): Promise<void>;
+  /** Publishes one added folder on its own. */
+  publishFolder(row: ExtraPublish): Promise<void>;
   buildToPreview(): Promise<void>;
   /** Turns review comments into a note in the vault. */
   importReview(): Promise<void>;
@@ -412,6 +414,8 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
     // toggle in here threw the reader back to the top of the panel.
     const marks = this.scrollMarks();
     containerEl.empty();
+    // The hook for the stacked layout of rows holding several fields.
+    containerEl.addClass("osp-settings-tab");
     this.scopeWatchers = [];
 
     this.renderLegacyNotice(containerEl);
@@ -3321,7 +3325,8 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
       .setDesc(
         "Other vault folders to publish as well, each at its own path of the " +
           "same site, and each built like the main one: its notes, search, " +
-          "file tree and any prototypes inside it. Publish sends them all.",
+          "file tree and any prototypes inside it. Publish sends them all; " +
+          "the upload button on a row sends that folder alone.",
       )
       .addButton((button) =>
         button.setButtonText("Add folder").onClick(async () => {
@@ -3376,8 +3381,17 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
       });
       setting.addExtraButton((button) =>
         button
+          .setIcon("upload")
+          .setTooltip("Publish this now")
+          .onClick(() => {
+            const now = rows()[index];
+            if (now) void host.publishFolder(now);
+          }),
+      );
+      setting.addExtraButton((button) =>
+        button
           .setIcon("trash-2")
-          .setTooltip("Stop publishing this folder (what is already on the site stays)")
+          .setTooltip("Remove from this list (what is already published stays on the site)")
           .onClick(async () => {
             await save(rows().filter((_, at) => at !== index));
             this.display();

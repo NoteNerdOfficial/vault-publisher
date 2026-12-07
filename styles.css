@@ -143,24 +143,29 @@
   max-width: 46em;
 }
 
-/* --- extra publishes ---------------------------------------------------- */
+/* --- rows with several fields ----------------------------------------- */
 
-/* One row holds a name, a description (where it lands, or what is wrong)
-   and three text fields. Side by side, as Obsidian lays a setting out, the
-   fields take the width and the name and description are squeezed to a
-   letter or two, sooner still in a theme with wider inputs. So the row
-   stacks: what it is on top, the fields on a line of their own beneath it,
-   wrapping when the panel is narrow. */
+/* A row holding two or more text fields -- the repository's owner and name,
+   each added folder's vault folder and site path. Side by side, as Obsidian
+   lays a setting out, the fields take the width: the name and description
+   are squeezed to a letter or two and the last field runs off the panel,
+   sooner still in a theme with wider inputs. So such a row stacks: what it
+   is on top, the fields on a line of their own beneath it, wrapping when
+   the panel is narrow. Found by what it holds rather than by a class on
+   each row, so a row added later is covered without remembering to. */
+.osp-settings-tab .setting-item:has(> .setting-item-control > input[type="text"] ~ input[type="text"]),
 .setting-item.osp-extra-publish {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--size-4-2);
 }
+.osp-settings-tab .setting-item:has(> .setting-item-control > input[type="text"] ~ input[type="text"]) > .setting-item-info,
 .setting-item.osp-extra-publish > .setting-item-info {
   flex: 1 1 100%;
   min-width: 0;
   margin-right: 0;
 }
+.osp-settings-tab .setting-item:has(> .setting-item-control > input[type="text"] ~ input[type="text"]) > .setting-item-control,
 .setting-item.osp-extra-publish > .setting-item-control {
   flex: 1 1 100%;
   flex-wrap: wrap;
@@ -169,6 +174,8 @@
   gap: var(--size-4-2);
   min-width: 0;
 }
+.osp-settings-tab .setting-item-control > input[type="text"] ~ input[type="text"],
+.osp-settings-tab .setting-item-control > input[type="text"]:has(~ input[type="text"]),
 .setting-item.osp-extra-publish > .setting-item-control > input[type="text"] {
   flex: 1 1 10em;
   width: auto;

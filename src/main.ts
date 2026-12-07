@@ -1081,11 +1081,14 @@ export default class VaultPublisherPlugin extends Plugin {
   private async buildSites(
     overrides: (site: SiteSpec) => Partial<SiteConfig>,
     preview: boolean,
+    only?: string,
   ): Promise<Array<{ site: SiteSpec; result: BuildResult }>> {
     const sites = this.sites();
     const placed = (site: SiteSpec) => (preview && site.main ? "" : site.at);
     const built: Array<{ site: SiteSpec; result: BuildResult }> = [];
-    for (const site of sites) {
+    // One site alone still knows every other one: its links to them go to
+    // where they are published, and it leaves out the folders they own.
+    for (const site of sites.filter((s) => only === undefined || s.owner === only)) {
       const config = { ...this.siteConfig(site, sites, placed), ...overrides(site) };
       built.push({ site, result: await this.build(config) });
     }
@@ -2394,7 +2397,24 @@ export default class VaultPublisherPlugin extends Plugin {
 
   // -- publish -------------------------------------------------------------
 
-  async publish(): Promise<void> {
+  /**
+   * Publishes one added folder on its own, from the button on its row.
+   * Everything else on the site is left as it is.
+   */
+  async publishFolder(row: ExtraPublish): Promise<void> {
+    const owner = ownerIdFor(row);
+    if (!this.sites().some((site) => site.owner === owner)) {
+      new Notice(
+        "Vault Publisher: this folder cannot be published yet -- see what its row in settings says.",
+        8000,
+      );
+      return;
+    }
+    await this.publish(owner);
+  }
+
+  /** Every site, or with `only`, the one site with that owner. */
+  async publish(only?: string): Promise<void> {
     const { github } = this.settings;
     if (!isScopeChosen(this.settings.site)) {
       new Notice(
@@ -2495,6 +2515,7 @@ export default class VaultPublisherPlugin extends Plugin {
             : undefined,
         }),
         false,
+        only,
       );
 
       for (const { site, result } of built) {
@@ -2517,7 +2538,9 @@ export default class VaultPublisherPlugin extends Plugin {
        * describes the build either way and a failed upload does not make
        * the mapping wrong.
        */
-      if (overlay.onPublish) {
+      // Only after a publish of every site: the map is written whole, and one
+      // site alone would leave the others' pages out of it.
+      if (overlay.onPublish && only === undefined) {
         const pages = built.flatMap(({ site, result }) =>
           result.pages.map((page) => ({
             url: `${this.commentKeyPrefix(site) ?? ""}${page.url}`,
