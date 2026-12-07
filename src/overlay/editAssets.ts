@@ -72,6 +72,10 @@ export const EDIT_ASSETS = String.raw`
   var COMPONENT_CLASS = /(^|[\s_-])(badge|avatar|chip|pill|tag|card|tile|tab|toast|alert|banner|btn|button)([\s_-]|$)/i;
 
   function assetKeyOf(n) {
+    // A component named on purpose is its own entry, whatever its tag and classes.
+    // An instance is listed with its main, as one entry.
+    var named = n.getAttribute && (n.getAttribute("data-component") || n.getAttribute("data-instance-of"));
+    if (named) return "component:" + named;
     var cls = classesOf(n);
     return n.tagName.toLowerCase() + (cls ? "." + cls.split(" ").join(".") : "");
   }
@@ -150,6 +154,7 @@ export const EDIT_ASSETS = String.raw`
     /* By tag and first class, so a featured card is still one of the cards. */
     var families = {};
     var found = [];
+    var byKey = {};
     if (document.body && !unavailable && !stale) {
       // A stamp on two elements means a script copied one (see whyNot),
       // counted in one pass rather than asked of the page per element: on a
@@ -167,7 +172,7 @@ export const EDIT_ASSETS = String.raw`
         },
       });
       for (var n = walker.nextNode(); n; n = walker.nextNode()) {
-        if (NOT_ASSET[n.tagName]) continue;
+        if (NOT_ASSET[n.tagName] && !n.hasAttribute("data-component") && !n.hasAttribute("data-instance-of")) continue;
         var at = n.getAttribute(ATTR);
         if (at === null || at === "" || stamps[at] > 1 || stampOf(n) === null) continue;
         var key = assetKeyOf(n);
@@ -175,6 +180,9 @@ export const EDIT_ASSETS = String.raw`
         var fam = assetFamily(n);
         families[fam] = (families[fam] || 0) + 1;
         if (counts[key] === 1) found.push(n);
+        // The main stands for its instances, wherever it is in the page.
+        else if (n.hasAttribute("data-component")) found[found.indexOf(byKey[key])] = n;
+        if (counts[key] === 1 || n.hasAttribute("data-component")) byKey[key] = n;
       }
     }
     var vw = hostWin.innerWidth || 1200;
@@ -186,7 +194,19 @@ export const EDIT_ASSETS = String.raw`
       var key = assetKeyOf(n);
       var cls = classesOf(n);
       var it = { key: key, el: n, count: counts[key], cls: cls, tag: n.tagName.toLowerCase() };
-      if (textLayer(n) && !(n.parentElement && n.parentElement.closest("button, a, label, summary, option"))) {
+      var named = n.getAttribute("data-component") || n.getAttribute("data-instance-of");
+      if (named) {
+        it.kind = "comp";
+        it.name = named;
+        var firstText = Array.prototype.filter.call(n.querySelectorAll("*"), textLayer)[0];
+        it.text = clip((firstText || n).textContent, 22);
+      } else if (
+        textLayer(n) &&
+        !(n.parentElement && n.parentElement.closest("button, a, label, summary, option")) &&
+        // Words with a component's class or role are that component: <span class="btn">Start</span>.
+        !COMPONENT_CLASS.test(cls) &&
+        n.getAttribute("role") !== "button"
+      ) {
         it.kind = "style";
         it.text = clip(n.textContent, 24);
         it.size = parseFloat(cs.fontSize) || 16;
@@ -1421,6 +1441,21 @@ export const EDIT_ASSETS = String.raw`
     return where;
   }
 
+  /*
+   * A free drop from Insert (Cmd held): into the container under the
+   * pointer, placed where the copy's top-left corner is, as a moved layer
+   * is with Cmd.
+   */
+  function freeSpot(it, x, y) {
+    var r = it.el.getBoundingClientRect();
+    var host = hostUnder(x, y, Math.min(r.width, 40), Math.min(r.height, 40), null);
+    if (!host) return null;
+    return {
+      target: host, place: "inside", parent: host, box: host.getBoundingClientRect(),
+      free: { x: x - r.width / 2, y: y - r.height / 2, width: cssLength(it.el, "width", r.width) },
+    };
+  }
+
   function addAsset(it, at) {
     if (busy || unavailable || stale) return;
     if (editing) commitText();
@@ -1436,19 +1471,49 @@ export const EDIT_ASSETS = String.raw`
       return;
     }
     var where = at || assetWhere(it);
-    var said = spotWords(where);
-    copyTo(it.el, where.target, where.place, function (copy) {
+    var said = where.free ? "freely in " + label(where.target) : spotWords(where);
+    // Its look where it is now, to offer back if its new place changes it.
+    var look = lookOf(it.el);
+    var from = it.el.parentElement;
+    var made = null;
+    var failed = false;
+    var steps = [];
+    if (where.free) steps.push(holderStep(where.target));
+    steps.push(function (next, stop) {
+      copyTo(it.el, where.target, where.place, function (copy) {
+        made = copy;
+        next();
+      }, function () {
+        failed = true;
+        stop();
+        // A group stopped short does not reach its end below: said here.
+        message = "Couldn't add " + assetWhat(it) + " there.";
+        refresh();
+      }, "insert of " + label(it.el));
+    });
+    if (where.free) {
+      steps.push(inlineStep(function () {
+        return made;
+      }, function () {
+        return made ? freeProps(made, where.free.x, where.free.y, where.free.width) : null;
+      }, "position"));
+    }
+    runGroup(steps, "insert of " + label(it.el), function () {
+      if (failed || !made) {
+        message = "Couldn't add " + assetWhat(it) + " there.";
+        refresh();
+        return;
+      }
+      var copy = made;
       // Out of the way, so what was added can be seen; Insert brings it back.
       closeAssets();
       selectMany([copy]);
       if (copy.scrollIntoView) copy.scrollIntoView({ block: "nearest", inline: "nearest" });
       message = "Added " + assetWhat(it) + " " + said + "." + (it.kind === "style" ? " Type to replace its words." : " Undo with " + UNDO_KEY + ".");
+      if (copy.parentElement !== from) offerLook(copy, look);
       if (it.kind === "style" && retypable(copy)) startText();
       refresh();
-    }, function () {
-      message = "Couldn't add " + assetWhat(it) + " there.";
-      refresh();
-    }, "insert of " + label(it.el));
+    });
   }
 
   /* --- swapping one for another ------------------------------------------ */
@@ -1639,11 +1704,18 @@ export const EDIT_ASSETS = String.raw`
       }
       if (placing !== mine) return;
       var p = fromHost(m.clientX, m.clientY);
-      spot = overOverlay(m.clientX, m.clientY) ? null : assetSpot(it, p.x, p.y);
+      // A copy of what is being added follows the pointer, as a moved layer does.
+      if (it.el && it.el.isConnected) {
+        startLift(it.el, true);
+        liftAt(m.clientX, m.clientY);
+      }
+      var over = overOverlay(m.clientX, m.clientY);
+      spot = over ? null : freeKey(m) && it.el ? freeSpot(it, p.x, p.y) : assetSpot(it, p.x, p.y);
       refresh();
     }
     function up() {
       stop();
+      endLift();
       if (!mine) return;
       // The click the release makes ends the drag; it selects nothing.
       dragged = true;
@@ -1664,6 +1736,7 @@ export const EDIT_ASSETS = String.raw`
     }
     function cancel() {
       stop();
+      endLift();
       if (ui.assets) ui.assets.removeAttribute("data-dragging");
       if (mine && placing === mine) stopPlacing();
     }
@@ -1682,7 +1755,9 @@ export const EDIT_ASSETS = String.raw`
   /* What the bar says while one is being dragged. */
   function assetHint() {
     var it = placing.asset;
-    if (spot && spot.target) return "Release to add " + assetWhat(it) + " " + spotWords(spot) + ".";
+    var key = MAC ? "\u2318" : "Ctrl";
+    if (spot && spot.free) return "Release to place " + assetWhat(it) + " freely in " + label(spot.target) + ". Let go of " + key + " to put it in the layout.";
+    if (spot && spot.target) return "Release to add " + assetWhat(it) + " " + spotWords(spot) + "." + (it.el ? " Hold " + key + " to place it freely." : "");
     return "Drag onto the page to add " + assetWhat(it) + ". Esc to stop.";
   }
 `;

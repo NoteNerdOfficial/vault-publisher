@@ -85,6 +85,7 @@ export const EDIT_PANEL = String.raw`
     search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     here: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/>',
+    instance: '<path d="M12 2.5 21.5 12 12 21.5 2.5 12Z"/>',
     unlink: '<path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/><path d="M8 2v3"/><path d="M2 8h3"/><path d="M16 19v3"/><path d="M19 16h3"/>',
     ruler: '<path d="M3 16.5 16.5 3 21 7.5 7.5 21z"/><path d="m7.5 12 2 2"/><path d="m10.5 9 2 2"/><path d="m13.5 6 2 2"/>',
     card: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h6"/><path d="M7 13h10"/>',
@@ -95,6 +96,15 @@ export const EDIT_PANEL = String.raw`
     divider: '<path d="M3 12h18"/><path d="M8 7h8" opacity=".4"/><path d="M8 17h8" opacity=".4"/>',
     list: '<path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
     history: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    alignT: '<path d="M3 3h18"/><rect width="5" height="12" x="6" y="7" rx="1"/><rect width="5" height="7" x="13" y="7" rx="1"/>',
+    alignM: '<path d="M3 12h18"/><rect width="5" height="14" x="6" y="5" rx="1"/><rect width="5" height="8" x="13" y="8" rx="1"/>',
+    alignB: '<path d="M3 21h18"/><rect width="5" height="12" x="6" y="5" rx="1"/><rect width="5" height="7" x="13" y="10" rx="1"/>',
+    distH: '<path d="M3 3v18"/><path d="M21 3v18"/><rect width="5" height="10" x="9.5" y="7" rx="1"/>',
+    distV: '<path d="M3 3h18"/><path d="M3 21h18"/><rect width="10" height="5" x="7" y="9.5" rx="1"/>',
+    flipH: '<path d="m3 7 5 5-5 5V7"/><path d="m21 7-5 5 5 5V7"/><path d="M12 20v2"/><path d="M12 14v2"/><path d="M12 8v2"/><path d="M12 2v2"/>',
+    flipV: '<path d="m17 3-5 5-5-5h10"/><path d="m17 21-5-5-5 5h10"/><path d="M4 12H2"/><path d="M10 12H8"/><path d="M16 12h-2"/><path d="M22 12h-2"/>',
+    component: '<path d="M5.5 8.5 9 12l-3.5 3.5L2 12l3.5-3.5Z"/><path d="m12 2 3.5 3.5L12 9 8.5 5.5 12 2Z"/><path d="M18.5 8.5 22 12l-3.5 3.5L15 12l3.5-3.5Z"/><path d="m12 15 3.5 3.5L12 22l-3.5-3.5L12 15Z"/>',
+    sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
     describe: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/>',
     pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     note: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
@@ -641,8 +651,29 @@ export const EDIT_PANEL = String.raw`
   /* The section to light up once, after an insert or the History button. */
   var flashSec = null;
 
+  /*
+   * Whether the panel is on screen. It follows the selection: entering Edit
+   * mode shows the bar alone, and the panel comes up with the first layer
+   * selected and goes with the last. Two things show it with nothing
+   * selected: the Panel button on the bar, which keeps it open until it is
+   * pressed again, and anything that asks for one of its sections (History),
+   * which opens it until the next selection takes over. Both live on the
+   * shared object, so a framed screen reads the same answer.
+   */
+  function panelWanted() {
+    return targets().length > 0 || !!self.shared.panelPinned || !!self.shared.panelPeek;
+  }
+
+  function togglePanel() {
+    var showing = panelWanted();
+    self.shared.panelPinned = !showing;
+    self.shared.panelPeek = false;
+    refresh();
+  }
+
   /* Opens the Design tab at a section, unfolded, scrolled to and lit up. */
   function showSection(id) {
+    if (!targets().length) self.shared.panelPeek = true;
     tab = "design";
     if (id && folded[id]) folded[id] = false;
     flashSec = id || null;
@@ -777,24 +808,182 @@ export const EDIT_PANEL = String.raw`
     return box;
   }
 
+  /*
+   * Alignment, as Figma's six buttons. What each does depends on the
+   * layer's layout: a free layer moves against its container, or several
+   * free ones against the box round all of them; a layer in an auto layout
+   * aligns itself across it (align-self), and along it not at all, since the
+   * auto layout spaces its row; a layer in a grid aligns in its cell on
+   * both axes; a block in the flow is pushed across by its side margins.
+   * A button nothing selected can use is greyed, with the reason.
+   */
+  var ALIGN = {
+    x: [["start", "alignL", "Align left"], ["center", "alignC", "Align horizontal centres"], ["end", "alignR", "Align right"]],
+    y: [["start", "alignT", "Align top"], ["center", "alignM", "Align vertical centres"], ["end", "alignB", "Align bottom"]],
+  };
+
+  /* The box round a selection of free layers, on screen, or null. */
+  function freeBounds(list) {
+    if (list.length < 2 || !list.every(positioned)) return null;
+    var b = null;
+    list.forEach(function (t) {
+      var r = t.getBoundingClientRect();
+      b = b ? { left: Math.min(b.left, r.left), top: Math.min(b.top, r.top), right: Math.max(b.right, r.right), bottom: Math.max(b.bottom, r.bottom) }
+        : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    });
+    return b;
+  }
+
+  /* What aligning t to where on axis writes, or { why } when its layout can't. */
+  function alignProps(t, axis, where, bounds) {
+    var cs = window.getComputedStyle(t);
+    var r = t.getBoundingClientRect();
+    if (positioned(t)) {
+      var x;
+      if (bounds) {
+        var lo = axis === "x" ? bounds.left : bounds.top;
+        var hi = axis === "x" ? bounds.right : bounds.bottom;
+        var size = axis === "x" ? r.width : r.height;
+        x = where === "start" ? lo : where === "end" ? hi - size : (lo + hi) / 2 - size / 2;
+      } else {
+        var o = placeOrigin(containingBlock(t));
+        var lo2 = axis === "x" ? o.left : o.top;
+        var room = axis === "x" ? o.width : o.height;
+        var size2 = axis === "x" ? r.width : r.height;
+        x = where === "start" ? lo2 : where === "end" ? lo2 + room - size2 : lo2 + (room - size2) / 2;
+      }
+      var at = axis === "x" ? cssSpot(t, x, r.top) : cssSpot(t, r.left, x);
+      return { props: [[axis === "x" ? "left" : "top", Math.round(axis === "x" ? at.left : at.top) + "px"]] };
+    }
+    var lay = parentLayout(t);
+    if (lay.kind === "flex") {
+      var cross = lay.row ? "y" : "x";
+      if (axis !== cross) return { why: "Along an auto layout, its layers are placed by the auto layout's own alignment." };
+      return { props: [["align-self", where === "center" ? "center" : "flex-" + where]] };
+    }
+    if (lay.kind === "grid") return { props: [[axis === "x" ? "justify-self" : "align-self", where]] };
+    if (axis === "y") return { why: "A layer in the flow sits where the flow puts it. Tick Absolute position to place it freely." };
+    if (/^inline/.test(cs.display)) return { why: "An inline layer follows its line of text." };
+    return {
+      props: where === "start" ? [["margin-left", "0"], ["margin-right", "auto"]]
+        : where === "end" ? [["margin-left", "auto"], ["margin-right", "0"]]
+        : [["margin-left", "auto"], ["margin-right", "auto"]],
+    };
+  }
+
+  function alignButtons(axis) {
+    var list = targets();
+    var bounds = freeBounds(list);
+    var g = el("div", "ep-seg ep-seg-buttons");
+    ALIGN[axis].forEach(function (a) {
+      var reasons = list.map(function (t) {
+        return alignProps(t, axis, a[0], bounds).why;
+      });
+      var can = reasons.some(function (w) {
+        return !w;
+      });
+      var b = node("button", null, icon(a[1]));
+      b.type = "button";
+      b.title = can ? a[2] : a[2] + ": " + reasons[0];
+      b.setAttribute("aria-label", a[2]);
+      b.disabled = !can || busy;
+      b.addEventListener("click", from("align", function () {
+        var box = freeBounds(targets());
+        setStyles(function (t) {
+          return alignProps(t, axis, a[0], box).props || null;
+        }, "alignment");
+      }));
+      g.appendChild(b);
+    });
+    return g;
+  }
+
+  /* Even gaps between three or more free layers, the first and last staying put. */
+  function distribute(axis) {
+    var list = targets().slice();
+    var lo = axis === "x" ? "left" : "top";
+    var hi = axis === "x" ? "right" : "bottom";
+    var dim = axis === "x" ? "width" : "height";
+    var rects = list.map(function (t) {
+      return t.getBoundingClientRect();
+    });
+    var order = list.map(function (t, i) {
+      return i;
+    }).sort(function (a, b) {
+      return rects[a][lo] - rects[b][lo];
+    });
+    var first = rects[order[0]];
+    var last = rects[order[order.length - 1]];
+    var used = 0;
+    order.forEach(function (i) {
+      used += rects[i][dim];
+    });
+    var gap = (last[hi] - first[lo] - used) / (order.length - 1);
+    var spots = {};
+    var x = first[lo];
+    order.forEach(function (i) {
+      spots[i] = x;
+      x += rects[i][dim] + gap;
+    });
+    styleMany(list, function (t) {
+      var i = list.indexOf(t);
+      var at = axis === "x" ? cssSpot(t, spots[i], rects[i].top) : cssSpot(t, rects[i].left, spots[i]);
+      return [[axis === "x" ? "left" : "top", Math.round(axis === "x" ? at.left : at.top) + "px"]];
+    }, "distribution");
+  }
+
+  function alignSection() {
+    var list = targets();
+    if (!list.length) return null;
+    return section("align", "Alignment", "left, top, align-self, justify-self, margin-left, margin-right", function () {
+      var b = stack();
+      b.appendChild(pair(alignButtons("x"), alignButtons("y")));
+      if (list.length >= 3 && list.every(positioned)) {
+        b.appendChild(pair(
+          actionButton("distH", "Distribute across", "Even gaps between them, left to right (left)", from("align", function () {
+            distribute("x");
+          })),
+          actionButton("distV", "Distribute down", "Even gaps between them, top to bottom (top)", from("align", function () {
+            distribute("y");
+          })),
+        ));
+      }
+      return b;
+    });
+  }
+
+  /* The scale a layer is drawn at, as [x, y]: a flip is a scale of -1. */
+  function scaleOf(t) {
+    var v = window.getComputedStyle(t).getPropertyValue("scale");
+    if (!v || v === "none") return [1, 1];
+    var parts = v.trim().split(/\s+/).map(parseFloat);
+    return [isFinite(parts[0]) ? parts[0] : 1, isFinite(parts[1]) ? parts[1] : isFinite(parts[0]) ? parts[0] : 1];
+  }
+
+  function flip(axis) {
+    setStyles(function (t) {
+      var s = scaleOf(t);
+      if (axis === "x") s[0] = -s[0];
+      else s[1] = -s[1];
+      return [["scale", s[0] === 1 && s[1] === 1 ? "none" : s[0] + " " + s[1]]];
+    }, "flip");
+  }
+
+  function rotateBy(deg) {
+    setStyles(function (t) {
+      var now = px(window.getComputedStyle(t).getPropertyValue("rotate")) || 0;
+      var next = (((now + deg) % 360) + 360) % 360;
+      return [["rotate", next + "deg"]];
+    }, "rotation");
+  }
+
   function positionSection() {
     var list = targets();
     var one = list.length === 1 ? list[0] : null;
-    return section("position", "Position", "position, left, top, rotate, align-self", function () {
+    return section("position", "Position", "position, left, top, rotate, scale", function () {
       var b = stack();
       var allFree = list.every(positioned);
       var noneFree = !list.some(positioned);
-      if (one && !positioned(one) && parentLayout(one).kind === "flex") {
-        var lay = parentLayout(one);
-        b.appendChild(seg(
-          [["flex-start", "alignL", "Align to the start"], ["center", "alignC", "Align to the centre"], ["flex-end", "alignR", "Align to the end"]],
-          window.getComputedStyle(one).alignSelf,
-          from("position", function (v) {
-            setStyles([["align-self", v]], "alignment");
-          }),
-          "Alignment in its auto layout (" + (lay.row ? "vertical" : "horizontal") + ", align-self)",
-        ));
-      }
       if (allFree) {
         var spot = one ? freePlace(one, 0, 0) : null;
         b.appendChild(pair(
@@ -817,9 +1006,35 @@ export const EDIT_PANEL = String.raw`
             }),
           }),
         ));
+      } else {
+        // Where the layout put it, against its parent: shown, not set.
+        var where = null;
+        if (one && one.parentElement) {
+          var r = one.getBoundingClientRect();
+          var pr = one.parentElement.getBoundingClientRect();
+          var z = zoomOf(one);
+          where = { x: Math.round((r.left - pr.left) / z), y: Math.round((r.top - pr.top) / z) };
+        }
+        var off = "set by the layout. Tick Absolute position to place it freely.";
+        b.appendChild(pair(
+          numField({ k: "X", title: "X: " + off, value: where ? where.x : 0, mixed: !where, off: true, commit: function () {} }),
+          numField({ k: "Y", title: "Y: " + off, value: where ? where.y : 0, mixed: !where, off: true, commit: function () {} }),
+        ));
       }
       var rot = shared(function (t) {
         return String(px(window.getComputedStyle(t).getPropertyValue("rotate")) || 0);
+      });
+      var turns = el("div", "ep-seg ep-seg-buttons");
+      [["rotate", "Rotate 90° (rotate)", function () { rotateBy(90); }],
+        ["flipH", "Flip horizontal (scale: -1 1)", function () { flip("x"); }],
+        ["flipV", "Flip vertical (scale: 1 -1)", function () { flip("y"); }]].forEach(function (t) {
+        var btn = node("button", null, icon(t[0]));
+        btn.type = "button";
+        btn.title = t[1];
+        btn.setAttribute("aria-label", t[1].replace(/ \(.*$/, ""));
+        btn.disabled = busy;
+        btn.addEventListener("click", from("position", t[2]));
+        turns.appendChild(btn);
       });
       b.appendChild(pair(
         numField({
@@ -831,8 +1046,24 @@ export const EDIT_PANEL = String.raw`
             setStyles([["rotate", v ? v + "deg" : "0deg"]], "rotation");
           }),
         }),
-        el("span"),
+        turns,
       ));
+      var abs = el("label", "ep-check");
+      var box = el("input");
+      box.type = "checkbox";
+      box.checked = allFree;
+      box.indeterminate = !allFree && !noneFree;
+      box.setAttribute("aria-label", "Absolute position");
+      box.addEventListener("change", from("position", function () {
+        if (box.checked) detachAll();
+        else putBack();
+      }));
+      abs.appendChild(box);
+      abs.appendChild(document.createTextNode("Absolute position"));
+      abs.title = allFree
+        ? "Untick to put it back in its parent's layout (removes position, left and top)"
+        : "Take it out of the layout and place it freely, where it is now (position: absolute)";
+      b.appendChild(abs);
       if (noneFree) {
         var inLayout = list.some(function (t) {
           var k = parentLayout(t).kind;
@@ -845,7 +1076,7 @@ export const EDIT_PANEL = String.raw`
           from("position", detachAll),
         ));
       } else if (allFree) {
-        b.appendChild(el("p", "ep-hint", "Drag it on the page, or nudge it with the arrow keys (Shift for 10)."));
+        b.appendChild(el("p", "ep-hint", "Drag it on the page, or nudge it with the arrow keys (Shift for 10). Hold " + (MAC ? "⌘" : "Ctrl") + " while dragging to put it back in a layout."));
         b.appendChild(actionButton("attach", "Put back in the layout", "Back into its parent's layout (removes position, left and top)", from("position", putBack)));
       }
       return b;
@@ -857,13 +1088,12 @@ export const EDIT_PANEL = String.raw`
     if (list.length === 1) return detach();
     // Measured first: once one leaves the layout the others move.
     var spots = list.map(function (target) {
-      var cs = window.getComputedStyle(target);
       var r = target.getBoundingClientRect();
-      var origin = placeOrigin(containingBlock(target));
+      var at = cssSpot(target, r.left, r.top);
       return [
         ["position", "absolute"],
-        ["left", Math.round(r.left - origin.left - (parseFloat(cs.marginLeft) || 0)) + "px"],
-        ["top", Math.round(r.top - origin.top - (parseFloat(cs.marginTop) || 0)) + "px"],
+        ["left", Math.round(at.left) + "px"],
+        ["top", Math.round(at.top) + "px"],
         ["width", Math.round(cssLength(target, "width", r.width)) + "px"],
       ];
     });
@@ -926,15 +1156,14 @@ export const EDIT_PANEL = String.raw`
       var r = el("div", "ep-align-row");
       if (one) r.appendChild(alignGrid(one, kind));
       var right = stack();
-      var between = !!cs && cs.justifyContent === "space-between";
+      var spacing = shared(function (t) {
+        var j = window.getComputedStyle(t).justifyContent;
+        return j === "space-between" ? "between" : j === "space-around" ? "around" : "gap";
+      });
       var gapValue = shared(function (t) {
         return String(px(window.getComputedStyle(t).columnGap) || px(window.getComputedStyle(t).rowGap));
       });
-      if (between) {
-        right.appendChild(actionButton("gap", "Auto gap: spread out", "The space between is shared out (justify-content: space-between). Click for a fixed gap.", from("autolayout", function () {
-          setStyles([["justify-content", "flex-start"]], "spacing");
-        })));
-      } else {
+      {
         right.appendChild(numField({
           k: "gap", title: grid ? "Gap between columns (column-gap)" : "Gap between items (gap)", value: gapValue === null ? 0 : gapValue, mixed: gapValue === null, min: 0,
           live: function (v) {
@@ -949,6 +1178,27 @@ export const EDIT_PANEL = String.raw`
           vars: { key: grid || isWrap ? "column-gap" : "gap", kind: "size", props: [grid || isWrap ? "column-gap" : "gap"], what: "gap", sec: "autolayout" },
         }));
       }
+      // Gap, or the room shared out: Figma's Auto spacing, and pen's two.
+      var radios = el("div", "ep-radios");
+      radios.setAttribute("role", "radiogroup");
+      radios.setAttribute("aria-label", "Spacing");
+      [["gap", "Gap", "The gap above sets the space between (justify-content: flex-start)", "flex-start"],
+        ["between", "Space between", "The room left over goes between the layers (justify-content: space-between)", "space-between"],
+        ["around", "Space around", "The room left over goes round every layer (justify-content: space-around)", "space-around"]].forEach(function (o) {
+        var lab = el("label", "ep-radio");
+        var input = el("input");
+        input.type = "radio";
+        input.name = "ep-spacing";
+        input.checked = spacing === o[0];
+        lab.title = o[2];
+        input.addEventListener("change", from("autolayout", function () {
+          setStyles([["justify-content", o[3]]], "spacing");
+        }));
+        lab.appendChild(input);
+        lab.appendChild(document.createTextNode(o[1]));
+        radios.appendChild(lab);
+      });
+      right.appendChild(radios);
       if (grid || isWrap) {
         var rowGap = shared(function (t) {
           return String(px(window.getComputedStyle(t).rowGap));
@@ -984,17 +1234,6 @@ export const EDIT_PANEL = String.raw`
         ));
       }
       b.appendChild(paddingFields());
-      var clip = el("label", "ep-check");
-      var box = el("input");
-      box.type = "checkbox";
-      box.checked = shared(computed("overflow")) === "hidden";
-      box.addEventListener("change", from("autolayout", function () {
-        setStyles([["overflow", box.checked ? "hidden" : "visible"]], "clipping");
-      }));
-      clip.appendChild(box);
-      clip.appendChild(document.createTextNode("Clip content"));
-      clip.title = "Hide what spills out of it (overflow: hidden)";
-      b.appendChild(clip);
       return b;
     }, action);
   }
@@ -1165,8 +1404,29 @@ export const EDIT_PANEL = String.raw`
 
   var BLENDS = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"];
 
+  /* Shown or hidden, the eye in Appearance's header, as in the Layers tab. */
+  function visibilityButton() {
+    var list = targets();
+    var hidden = list.length > 0 && list.every(function (t) {
+      return window.getComputedStyle(t).display === "none";
+    });
+    var b = iconButton(hidden ? "eyeOff" : "eye", hidden ? "Show (display)" : "Hide (display: none)", from("appearance", function () {
+      if (busy) return;
+      if (hidden) {
+        setStyles(function (t) {
+          var win = winning(t, "display");
+          return [["display", !win || win.kind === "inline" ? "" : "block"]];
+        }, "visibility");
+        return;
+      }
+      if (list.length === 1) hide();
+      else styleMany(list, [["display", "none"]], "visibility");
+    }), "ep-icon-small");
+    return b;
+  }
+
   function appearanceSection() {
-    return section("appearance", "Appearance", "opacity, border-radius, mix-blend-mode", function () {
+    return section("appearance", "Appearance", "opacity, border-radius, mix-blend-mode, overflow, display", function () {
       var b = stack();
       var op = shared(function (t) {
         return String(Math.round(parseFloat(window.getComputedStyle(t).opacity) * 100));
@@ -1224,8 +1484,19 @@ export const EDIT_PANEL = String.raw`
       }), blend, "Blend mode (mix-blend-mode)", from("appearance", function (v) {
         setStyles([["mix-blend-mode", v]], "blend mode");
       }), blend === null)));
+      var clip = el("label", "ep-check");
+      var box = el("input");
+      box.type = "checkbox";
+      box.checked = shared(computed("overflow")) === "hidden";
+      box.addEventListener("change", from("appearance", function () {
+        setStyles([["overflow", box.checked ? "hidden" : "visible"]], "clipping");
+      }));
+      clip.appendChild(box);
+      clip.appendChild(document.createTextNode("Clip content"));
+      clip.title = "Hide what spills out of it (overflow: hidden)";
+      b.appendChild(clip);
       return b;
-    });
+    }, visibilityButton());
   }
 
   /* Has words of its own, so the text controls apply. */
@@ -1888,6 +2159,67 @@ export const EDIT_PANEL = String.raw`
 
   var FENCE = "\u0060\u0060\u0060";
 
+  /*
+   * The layer as a page of its own: the page's style blocks and linked
+   * stylesheets, with links made absolute so they still load, and the
+   * layer's HTML as the body. Downloaded, named after the layer.
+   */
+  function standaloneHtml(target) {
+    var title = target.getAttribute("data-component") || label(target);
+    var head = ['<meta charset="utf-8">', '<meta name="viewport" content="width=device-width, initial-scale=1">', "<title>" + escapeHtml(title) + "</title>"];
+    Array.prototype.forEach.call(document.querySelectorAll('style, link[rel~="stylesheet"]'), function (n) {
+      if (ours(n)) return;
+      if (n.tagName === "STYLE") head.push("<style>" + n.textContent + "</style>");
+      else if (n.href) head.push('<link rel="stylesheet" href="' + escapeHtml(n.href) + '">');
+    });
+    var base = '<base href="' + escapeHtml(location.href) + '">';
+    // Its ancestors, empty and drawing nothing (display: contents), so a
+    // rule like .screen-a .card still matches it and the variables and
+    // inherited fonts it had still reach it: the layer looks as it did.
+    var open = "";
+    var close = "";
+    for (var n = target.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      var shell = n.cloneNode(false);
+      Array.prototype.slice.call(shell.attributes).forEach(function (a) {
+        if (a.name.indexOf("data-osp-") === 0 || a.name === "style") shell.removeAttribute(a.name);
+      });
+      shell.setAttribute("style", "display: contents");
+      var tag = shell.outerHTML;
+      var cut = tag.lastIndexOf("</");
+      open = tag.slice(0, cut) + open;
+      close = close + tag.slice(cut);
+    }
+    var bodyClass = document.body.getAttribute("class");
+    var body = bodyClass ? '<body class="' + escapeHtml(bodyClass) + '">' : "<body>";
+    return "<!DOCTYPE html>\n<html>\n<head>\n" + base + "\n" + head.join("\n") + "\n</head>\n" + body + "\n" + open + cleanMarkup(target) + close + "\n</body>\n</html>\n";
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function exportHtml(target) {
+    var name = (target.getAttribute("data-component") || label(target) || "layer").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "layer";
+    try {
+      var blob = new Blob([standaloneHtml(target)], { type: "text/html" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name + ".html";
+      a.style.display = "none";
+      host.wrap.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 4000);
+      message = "Saved " + name + ".html to your downloads.";
+    } catch (e) {
+      message = "This browser would not save the file.";
+    }
+    refresh();
+  }
+
   function copyText(text, said) {
     try {
       hostWin.navigator.clipboard.writeText(text).then(function () {
@@ -2010,6 +2342,12 @@ export const EDIT_PANEL = String.raw`
         b.appendChild(el("p", "ep-hint", "Strongest first. A struck-out value loses to another rule: hover it to see which."));
       }
       var buttons = el("div", "ep-row-btns");
+      buttons.appendChild(actionButton("copy", "Copy HTML", "Copy this layer's HTML, as it is in the file", function () {
+        copyText(cleanMarkup(one), "Copied the HTML.");
+      }));
+      buttons.appendChild(actionButton("down", "Export HTML", "Save this layer as a page of its own, with the page's styles, to open anywhere", function () {
+        exportHtml(one);
+      }));
       if (all.length) buttons.appendChild(actionButton("copy", "Copy CSS", "Copy all of this CSS", function () {
         copyText(all.join("\n\n"), "Copied the CSS.");
       }));
@@ -2372,6 +2710,8 @@ export const EDIT_PANEL = String.raw`
   }
 
   function layerIcon(n) {
+    if (isMain(n)) return "component";
+    if (isInstance(n)) return "instance";
     if (n.tagName === "IMG" || n.tagName === "PICTURE" || n.tagName === "VIDEO") return "image";
     if (n.tagName === "BUTTON" || n.tagName === "A" && !n.children.length) return "button";
     if (n.tagName === "INPUT" || n.tagName === "TEXTAREA" || n.tagName === "SELECT") return "input";
@@ -2573,6 +2913,8 @@ export const EDIT_PANEL = String.raw`
     if (!p) return;
     p.root.hidden = !owns();
     if (!owns()) return;
+    if (targets().length) self.shared.panelPeek = false;
+    if (host.panel && host.panel.box) host.panel.box.hidden = !panelWanted();
     // A field being typed in is not torn down under the typing.
     var focused = p.root.getRootNode && p.root.getRootNode().activeElement;
     if (focused && focused.hasAttribute && focused.hasAttribute("data-ep-keep") && p.body.contains(focused)) return;
@@ -2608,6 +2950,7 @@ export const EDIT_PANEL = String.raw`
       title.appendChild(el("span", null, layerName(list[0])));
       top.appendChild(title);
       if (why) top.appendChild(el("p", "ep-why", why));
+      if (!whyNot(list[0]) && !isRoot(list[0])) top.appendChild(componentPanel(list[0]));
     }
     if (list.length && (narrow || respondsToWidth()) && !forced) {
       top.appendChild(row("Applies to", seg(
@@ -2634,7 +2977,7 @@ export const EDIT_PANEL = String.raw`
       p.body.scrollTop = scroll;
       return;
     }
-    [positionSection, autoLayoutSection, sizingSection, appearanceSection, textSection, fillSection, strokeSection, effectsSection, stateSection, attributesSection, codeSection].forEach(function (make) {
+    [alignSection, positionSection, autoLayoutSection, sizingSection, appearanceSection, textSection, fillSection, strokeSection, effectsSection, stateSection, attributesSection, codeSection].forEach(function (make) {
       var s = make();
       if (s) p.body.appendChild(s);
     });

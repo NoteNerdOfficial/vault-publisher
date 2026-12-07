@@ -462,6 +462,157 @@ describe("the edit mode", () => {
     expect(shadow().querySelector(".ed-crumb[data-current]")?.textContent).toBe("h1");
   });
 
+  /* --- moving like a design tool ---------------------------------------- */
+
+  function box(n: Element, left: number, top: number, width: number, height: number): void {
+    (n as HTMLElement).getBoundingClientRect = () =>
+      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  }
+
+  function dragOn(n: Element) {
+    return (type: string, x: number, y: number, init: MouseEventInit = {}) => {
+      const target = type === "pointermove" ? window : n;
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...init }));
+    };
+  }
+
+  it("lifts a copy of the dragged layer that follows the pointer, and dims the layer", async () => {
+    boot();
+    enter();
+    const h1 = document.querySelector("h1")!;
+    const a = document.querySelector("a")!;
+    click(h1, { altKey: true });
+    box(h1, 0, 0, 200, 40);
+    box(a, 0, 100, 200, 40);
+    document.elementsFromPoint = () => [a];
+    const at = dragOn(h1);
+    at("pointerdown", 10, 10);
+    at("pointermove", 60, 130);
+    const lifted = shadow().querySelector(".ed-lift") as HTMLElement;
+    expect(lifted).not.toBeNull();
+    expect(lifted.style.left).toBe("50px");
+    expect(lifted.style.top).toBe("120px");
+    expect(lifted.textContent).toBe("Title");
+    // The copy is the page's look written down: no stamp, nothing the page would find.
+    expect(lifted.querySelector("[data-osp-src]")).toBeNull();
+    expect(h1.style.opacity).toBe("0.3");
+    expect(status()).toContain("Hold");
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [], relocated: [] } });
+    at("pointerup", 60, 130);
+    expect(shadow().querySelector(".ed-lift")).toBeNull();
+    expect(h1.getAttribute("style")).toBeNull();
+    await settle();
+    expect(calls[0].body).toMatchObject({ op: "move", at: 130, target: 190, place: "before" });
+  });
+
+  it("ends a drag let go over the panel or the bar", async () => {
+    boot();
+    enter();
+    const h1 = document.querySelector("h1")!;
+    const a = document.querySelector("a")!;
+    click(h1, { altKey: true });
+    box(h1, 0, 0, 200, 40);
+    box(a, 0, 100, 200, 40);
+    document.elementsFromPoint = () => [a];
+    const at = dragOn(h1);
+    at("pointerdown", 10, 10);
+    at("pointermove", 60, 130);
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [], relocated: [] } });
+    shadow().querySelector(".ed-bar")!.dispatchEvent(
+      new MouseEvent("pointerup", { bubbles: true, composed: true, cancelable: true, clientX: 60, clientY: 130, button: 0 }),
+    );
+    expect(shadow().querySelector(".ed-lift")).toBeNull();
+    await settle();
+    expect(calls[0].body).toMatchObject({ op: "move", at: 130 });
+  });
+
+  it("places a layout layer freely where it is let go while Cmd is held", async () => {
+    boot();
+    enter();
+    const h1 = document.querySelector("h1")!;
+    click(h1, { altKey: true });
+    box(h1, 0, 0, 200, 40);
+    document.elementsFromPoint = () => [h1];
+    const at = dragOn(h1);
+    at("pointerdown", 10, 10);
+    at("pointermove", 40, 60, { metaKey: true });
+    expect(status()).toContain("out of the layout");
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+    at("pointerup", 40, 60, { metaKey: true });
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toMatchObject({ op: "inline-style", at: 130 });
+    const props = calls[0].body.props as string[][];
+    expect(props).toContainEqual(["position", "absolute"]);
+    expect(props).toContainEqual(["left", "30px"]);
+    expect(props).toContainEqual(["top", "50px"]);
+  });
+
+  it("takes a layer out of one screen and places it freely in another, as one step", async () => {
+    document.body.innerHTML = [
+      '<div data-osp-src="100" id="one"><p data-osp-src="120">Card</p></div>',
+      '<div data-osp-src="200" id="two"></div>',
+    ].join("");
+    boot();
+    enter();
+    const p = document.querySelector("p")!;
+    const two = document.getElementById("two")!;
+    click(p, { altKey: true });
+    box(document.getElementById("one")!, 0, 0, 300, 600);
+    box(p, 10, 10, 100, 40);
+    box(two, 400, 0, 300, 600);
+    document.elementsFromPoint = () => [two];
+    const at = dragOn(p);
+    at("pointerdown", 20, 20);
+    at("pointermove", 520, 120, { metaKey: true });
+    expect(status()).toContain("freely in");
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+    answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [], relocated: [] } });
+    answers.push({ status: 200, body: { id: "e3", hash: "h3", edits: [] } });
+    at("pointerup", 520, 120, { metaKey: true });
+    await settle();
+    await settle();
+    expect(calls.map((c) => c.body.op)).toEqual(["inline-style", "move", "inline-style"]);
+    expect(calls[0].body).toMatchObject({ at: 200, props: [["position", "relative"]] });
+    expect(calls[1].body).toMatchObject({ at: 120, target: 200, place: "inside" });
+    expect(p.parentElement).toBe(two);
+    expect(calls[2].body.props).toContainEqual(["position", "absolute"]);
+    // One step of the history: the three parts carry the same group.
+    expect(new Set(calls.map((c) => c.body.group)).size).toBe(1);
+  });
+
+  it("asks to keep a moved layer's look when its old place gave it, and writes it back", async () => {
+    document.head.innerHTML = meta() + '<style data-osp-src="10">#one p { color: rgb(255, 0, 0); } #one { --accent: blue; }</style>';
+    document.body.innerHTML = [
+      '<div data-osp-src="100" id="one"><p data-osp-src="120">Card</p></div>',
+      '<div data-osp-src="200" id="two"><h2 data-osp-src="220">Other</h2></div>',
+    ].join("");
+    boot();
+    enter();
+    const p = document.querySelector("p")!;
+    const h2 = document.querySelector("h2")!;
+    click(p, { altKey: true });
+    box(p, 10, 10, 100, 40);
+    box(h2, 400, 0, 200, 40);
+    document.elementsFromPoint = () => [h2];
+    const at = dragOn(p);
+    at("pointerdown", 20, 20);
+    at("pointermove", 450, 30);
+    answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [], relocated: [] } });
+    at("pointerup", 450, 30);
+    await settle();
+    expect(p.parentElement?.id).toBe("two");
+    expect(shadow().querySelector(".ep-ask")?.textContent).toContain("came from where it was");
+    answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [] } });
+    answers.push({ status: 200, body: { id: "e3", hash: "h3", edits: [] } });
+    const keep = Array.from(shadow().querySelectorAll(".ep-ask button")).find((b) => b.textContent === "Keep its look");
+    click(keep!);
+    await settle();
+    await settle();
+    const writes = calls.slice(1).map((c) => c.body.props as string[][]);
+    expect(writes.flat()).toContainEqual(["color", "#ff0000"]);
+  });
+
   /* --- the panel ------------------------------------------------------ */
 
   function page(css: string, body: string): void {
@@ -533,6 +684,9 @@ describe("the edit mode", () => {
       boot();
       enter();
       const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      // Entering shows the bar alone; the Panel button opens it with nothing selected.
+      expect(shell.hidden).toBe(true);
+      click(actionButton("Panel"));
       expect(shell.hidden).toBe(false);
       expect(shell.getAttribute("data-content")).toBe("edit");
       expect(shell.querySelector(".co-edit-slot .ep-root")).not.toBeNull();
@@ -542,6 +696,38 @@ describe("the edit mode", () => {
       click(panelButton("Layers"));
       const names = Array.from(shadow().querySelectorAll(".ep-layer-name")).map((n) => n.textContent);
       expect(names).toEqual(["main", "a"]);
+    });
+
+    it("stays out of the way until something is selected, and goes when nothing is", () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      boot();
+      enter();
+      const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      expect(shell.hidden).toBe(true);
+      expect(shadow().querySelector(".ed-bar")?.hasAttribute("hidden")).toBe(false);
+      click(document.querySelector("p") as Element, { altKey: true });
+      expect(shell.hidden).toBe(false);
+      key("Escape");
+      key("Escape");
+      expect(shell.hidden).toBe(true);
+    });
+
+    it("is kept open by the Panel button, and closed by it again", () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      boot();
+      enter();
+      const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      const btn = actionButton("Panel");
+      click(btn);
+      expect(shell.hidden).toBe(false);
+      expect(btn.getAttribute("aria-pressed")).toBe("true");
+      click(document.querySelector("p") as Element, { altKey: true });
+      key("Escape");
+      key("Escape");
+      expect(shell.hidden).toBe(false);
+      click(btn);
+      expect(shell.hidden).toBe(true);
+      expect(btn.getAttribute("aria-pressed")).toBe("false");
     });
 
     it("selects from the Layers tab, and adds to the selection with shift", () => {
@@ -556,6 +742,40 @@ describe("the edit mode", () => {
       expect(status()).toContain("2 layers selected");
     });
 
+    function check(label: string): HTMLInputElement {
+      const box = shadow().querySelector(`.ep-root input[aria-label="${label}"]`) as HTMLInputElement;
+      if (!box) throw new Error(`no ${label} in the panel`);
+      return box;
+    }
+
+    function toggle(box: HTMLInputElement): void {
+      box.checked = !box.checked;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    it("takes a layer out of the layout with Absolute position, and writes the position", async () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      open(document.querySelector("p")!);
+      const abs = check("Absolute position");
+      expect(abs.checked).toBe(false);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      toggle(abs);
+      await settle();
+      const props = (calls[0].body.props as string[][]).map((pair) => pair[0]);
+      expect(props).toEqual(["position", "left", "top", "width"]);
+    });
+
+    it("puts a positioned layer back by taking its position off", async () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110" style="position: absolute; left: 4px; top: 4px">a</p></main>');
+      open(document.querySelector("p")!);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      const abs = check("Absolute position");
+      expect(abs.checked).toBe(true);
+      toggle(abs);
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "inline-style", props: [["position", ""], ["left", ""], ["top", ""]] });
+    });
+
     it("shows a button to detach from the layout, and writes the position", async () => {
       page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
       open(document.querySelector("p")!);
@@ -568,13 +788,223 @@ describe("the edit mode", () => {
       expect(props).toEqual(["position", "left", "top", "width"]);
     });
 
-    it("puts a positioned layer back by taking its position off", async () => {
+    it("puts a positioned layer back with its button by taking its position off", async () => {
       page("", '<main data-osp-src="100"><p data-osp-src="110" style="position: absolute; left: 4px; top: 4px">a</p></main>');
       open(document.querySelector("p")!);
       answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
       click(panelButton("Put back in the layout"));
       await settle();
       expect(calls[0].body).toMatchObject({ op: "inline-style", props: [["position", ""], ["left", ""], ["top", ""]] });
+    });
+
+    it("aligns a layer in an auto layout across it, and greys the axis the auto layout owns", async () => {
+      page("main { display: flex; flex-direction: row; }", '<main data-osp-src="100"><p data-osp-src="110">a</p><p data-osp-src="130">b</p></main>');
+      open(document.querySelector("p")!);
+      expect((panelButton("Align left") as HTMLButtonElement).disabled).toBe(true);
+      expect(panelButton("Align left").title).toContain("auto layout");
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(panelButton("Align bottom"));
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "inline-style", at: 110, props: [["align-self", "flex-end"]] });
+    });
+
+    it("centres a block in the flow with its side margins", async () => {
+      page("", '<main data-osp-src="100"><div data-osp-src="110">a</div></main>');
+      open(document.querySelector("div")!);
+      expect((panelButton("Align top") as HTMLButtonElement).disabled).toBe(true);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(panelButton("Align horizontal centres"));
+      await settle();
+      expect(calls[0].body).toMatchObject({ props: [["margin-left", "auto"], ["margin-right", "auto"]] });
+    });
+
+    it("flips and turns a layer", async () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      open(document.querySelector("p")!);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(panelButton("Flip horizontal"));
+      await settle();
+      expect(calls[0].body).toMatchObject({ props: [["scale", "-1 1"]] });
+      answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [] } });
+      click(panelButton("Rotate 90°"));
+      await settle();
+      expect(calls[1].body).toMatchObject({ props: [["rotate", "90deg"]] });
+    });
+
+    it("shares the room out with Space around", async () => {
+      page("main { display: flex; }", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      open(document.querySelector("main")!);
+      const around = Array.from(shadow().querySelectorAll(".ep-radio")).find((l) => l.textContent === "Space around")!;
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      const input = around.querySelector("input")!;
+      input.checked = true;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+      expect(calls[0].body).toMatchObject({ at: 100, props: [["justify-content", "space-around"]] });
+    });
+
+    it("hides a layer from the eye in Appearance, and clips from there too", async () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      open(document.querySelector("p")!);
+      expect(section("Appearance").textContent).toContain("Clip content");
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(section("Appearance").querySelector('button[aria-label="Hide (display: none)"]'));
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "hide", at: 110 });
+    });
+
+    it("makes a component, named, and copies the layer's HTML", async () => {
+      page("", '<main data-osp-src="100"><div class="card" data-osp-src="110">a</div></main>');
+      open(document.querySelector(".card")!);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(panelButton("Create component"));
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "attr", at: 110, name: "data-component" });
+      expect(document.querySelector(".card")!.getAttribute("data-component")).toBeTruthy();
+      expect((shadow().querySelector('input[aria-label="Component name"]') as HTMLInputElement).value).toBe(
+        document.querySelector(".card")!.getAttribute("data-component"),
+      );
+      const writes: string[] = [];
+      Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { writes.push(t); } } });
+      click(section("Code").querySelector(".ep-sec-toggle"));
+      click(panelButton("Copy HTML"));
+      await settle();
+      expect(writes[0]).toContain('class="card"');
+      expect(writes[0]).not.toContain("data-osp-src");
+    });
+  });
+
+  describe("components and instances", () => {
+    const CARDS =
+      '<main data-osp-src="100">' +
+      '<div class="card" data-component="Card" style="opacity: 1" data-osp-src="110"><b data-osp-src="140">a</b></div>' +
+      '<div class="card" data-instance-of="Card" style="opacity: 1" data-osp-src="210"><b data-osp-src="240">b</b></div>' +
+      '<div class="card" data-instance-of="Card" style="opacity: 0.8" data-osp-src="310"><b data-osp-src="340">c</b></div>' +
+      "</main>";
+
+    function opacity(): HTMLInputElement {
+      const found = Array.from(section("Appearance").querySelectorAll("input")).find((i) => i.getAttribute("aria-label")?.startsWith("Opacity"));
+      if (!found) throw new Error("no Opacity field");
+      return found;
+    }
+
+    function setOpacity(v: string): void {
+      const f = opacity();
+      f.focus();
+      f.value = v;
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      f.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    it("makes a duplicate of a main an instance, in the same undo step", async () => {
+      page("", CARDS);
+      open(document.querySelector("[data-component]")!);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [], relocated: [[110, 410], [140, 440]] } });
+      answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [] } });
+      answers.push({ status: 200, body: { id: "e3", hash: "h3", edits: [] } });
+      key("d", { metaKey: true, ctrlKey: true });
+      await settle();
+      await settle();
+      expect(calls.map((c) => c.body.op)).toEqual(["duplicate", "attr", "attr"]);
+      expect(calls[1].body).toMatchObject({ name: "data-component", value: null });
+      expect(calls[2].body).toMatchObject({ name: "data-instance-of", value: "Card" });
+      expect(document.querySelectorAll("[data-component]")).toHaveLength(1);
+      expect(document.querySelectorAll('[data-instance-of="Card"]')).toHaveLength(3);
+      // One Undo takes back all three.
+      answers.push({ status: 200, body: { id: "u", hash: "h4", edits: [] } }, { status: 200, body: { id: "u", hash: "h5", edits: [] } }, { status: 200, body: { id: "u", hash: "h6", edits: [] } });
+      key("z", { metaKey: true, ctrlKey: true });
+      await settle();
+      await settle();
+      expect(calls.slice(3).map((c) => c.body.op)).toEqual(["undo", "undo", "undo"]);
+    });
+
+    it("hands a style change on the main to its instances, and leaves an override alone", async () => {
+      page("", CARDS);
+      open(document.querySelector("[data-component]")!);
+      for (let i = 0; i < 3; i++) answers.push({ status: 200, body: { id: "e" + i, hash: "h" + i, edits: [] } });
+      setOpacity("50");
+      await settle();
+      await settle();
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "inline-style", at: 110, props: [["opacity", "0.5"]] });
+      // The first instance followed; the second has its own opacity, which stays.
+      expect(calls.slice(1).map((c) => [c.body.at, c.body.props])).toEqual([[210, [["opacity", "0.5"]]]]);
+      expect(status()).toContain("Changed 1 instance");
+      // One Undo takes back the main's change and the instance's.
+      answers.push({ status: 200, body: { id: "u", hash: "h4", edits: [] } }, { status: 200, body: { id: "u", hash: "h5", edits: [] } });
+      key("z", { metaKey: true, ctrlKey: true });
+      await settle();
+      await settle();
+      expect(calls.slice(2).map((c) => c.body.op)).toEqual(["undo", "undo"]);
+    });
+
+    it("tells an instance what it is, resets its overrides and detaches it", async () => {
+      page("", CARDS);
+      open(document.querySelectorAll("[data-instance-of]")[1]!);
+      expect(shadow().querySelector(".ep-instance")!.textContent).toContain("Card");
+      click(panelButton("Go to main"));
+      expect(shadow().querySelector('input[aria-label="Component name"]')).not.toBeNull();
+      open(document.querySelectorAll("[data-instance-of]")[1]!);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(panelButton("Reset overrides"));
+      await settle();
+      expect(calls[0].body).toMatchObject({ op: "inline-style", at: 310, props: [["opacity", "1"]] });
+      answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [] } });
+      click(shadow().querySelector('.ep-instance button[aria-label^="Detach instance"]'));
+      await settle();
+      expect(calls[1].body).toMatchObject({ op: "attr", at: 310, name: "data-instance-of", value: null });
+      expect(shadow().querySelector(".ep-instance")).toBeNull();
+    });
+
+    it("makes each instance again when the main's layers change, keeping an instance's own words", async () => {
+      page(
+        "",
+        '<main data-osp-src="100">' +
+          '<div class="card" data-component="Card" data-osp-src="110"><strong data-osp-src="140">Plan</strong><p data-osp-src="170">x</p></div>' +
+          '<div class="card" data-instance-of="Card" data-osp-src="210"><strong data-osp-src="240">Plan</strong><p data-osp-src="270">x</p></div>' +
+          '<div class="card" data-instance-of="Card" data-osp-src="310"><strong data-osp-src="340">Mine</strong><p data-osp-src="370">x</p></div>' +
+          "</main>",
+      );
+      open(document.querySelector("[data-component] p")!);
+      const ok = (id: string, extra: Record<string, unknown> = {}) => ({ status: 200, body: { id, hash: "h" + id, edits: [], ...extra } });
+      answers.push(ok("del"));
+      answers.push(ok("cA", { relocated: [[110, 410], [140, 440]] }), ok("a1"), ok("a2"), ok("dA"));
+      answers.push(ok("cB", { relocated: [[110, 510], [140, 540]] }), ok("b1"), ok("b2"), ok("tB"), ok("dB"));
+      key("Delete");
+      for (let i = 0; i < 12; i++) await settle();
+      expect(calls.map((c) => [c.body.op, c.body.at])).toEqual([
+        ["delete", 170],
+        ["copy", 110], ["attr", 410], ["attr", 410], ["delete", 210],
+        ["copy", 110], ["attr", 510], ["attr", 510], ["texts", 540], ["delete", 310],
+      ]);
+      expect(calls[8].body.texts).toEqual(["Mine"]);
+      const cards = Array.from(document.querySelectorAll(".card"));
+      expect(cards.map((c) => [c.getAttribute("data-component"), c.getAttribute("data-instance-of"), c.textContent])).toEqual([
+        ["Card", null, "Plan"],
+        [null, "Card", "Plan"],
+        [null, "Card", "Mine"],
+      ]);
+      expect(status()).toContain("Changed 2 instances");
+      // One Undo takes it all back.
+      for (let i = 0; i < 10; i++) answers.push(ok("u" + i));
+      key("z", { metaKey: true, ctrlKey: true });
+      for (let i = 0; i < 12; i++) await settle();
+      expect(calls.slice(10).every((c) => c.body.op === "undo")).toBe(true);
+      expect(calls.slice(10)).toHaveLength(10);
+      expect(document.querySelectorAll(".card p")).toHaveLength(3);
+    });
+
+    it("offers to link look-alikes as instances when a component is made", async () => {
+      page("", '<main data-osp-src="100"><div class="tile" data-osp-src="110">a</div><div class="tile" data-osp-src="210">b</div></main>');
+      open(document.querySelector(".tile")!);
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      click(panelButton("Create component"));
+      await settle();
+      answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [] } });
+      click(Array.from(shadow().querySelectorAll(".ep-ask button")).find((b) => b.textContent === "Link 1")!);
+      await settle();
+      expect(calls[1].body).toMatchObject({ op: "attr", at: 210, name: "data-instance-of", value: "Tile card" });
+      expect(document.querySelectorAll(".tile")[1].getAttribute("data-instance-of")).toBe("Tile card");
     });
   });
 
@@ -1324,6 +1754,49 @@ describe("the edit mode", () => {
     function insertOpen(): boolean {
       return !shadow().querySelector(".ed-assets")!.hasAttribute("hidden");
     }
+
+    it("drags a component from Insert like a moved layer: lifted, placed freely with Cmd, in one step", async () => {
+      document.body.innerHTML = [
+        '<div data-osp-src="100" id="one"><div class="card" data-osp-src="120">Card</div><div class="card" data-osp-src="160">Two</div></div>',
+        '<div data-osp-src="300" id="two"></div>',
+      ].join("");
+      boot();
+      enter();
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      const two = document.getElementById("two")!;
+      two.getBoundingClientRect = () =>
+        ({ left: 400, top: 0, width: 300, height: 600, right: 700, bottom: 600, x: 400, y: 0, toJSON: () => ({}) }) as DOMRect;
+      document.elementsFromPoint = () => [two];
+      const move = (type: string, x: number, y: number, target: EventTarget = window) =>
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, metaKey: true }));
+      move("pointerdown", 5, 5, row("div.card"));
+      move("pointermove", 500, 200);
+      expect(shadow().querySelector(".ed-lift")).not.toBeNull();
+      expect(status()).toContain("freely in");
+      answers.push({ status: 200, body: { id: "e1", hash: "h1", edits: [] } });
+      answers.push({ status: 200, body: { id: "e2", hash: "h2", edits: [], relocated: [[120, 330]] } });
+      answers.push({ status: 200, body: { id: "e3", hash: "h3", edits: [] } });
+      move("pointerup", 500, 200);
+      expect(shadow().querySelector(".ed-lift")).toBeNull();
+      await settle();
+      await settle();
+      expect(calls.map((c) => c.body.op)).toEqual(["inline-style", "copy", "inline-style"]);
+      expect(calls[0].body).toMatchObject({ at: 300, props: [["position", "relative"]] });
+      expect(calls[1].body).toMatchObject({ at: 120, target: 300, place: "inside" });
+      expect(calls[2].body.props).toContainEqual(["position", "absolute"]);
+      expect(new Set(calls.map((c) => c.body.group)).size).toBe(1);
+      expect(two.querySelector(".card")).not.toBeNull();
+    });
+
+    it("lists words with a component's class as that component, not as a text style", () => {
+      page("", '<main data-osp-src="100"><span class="btn" data-osp-src="110">Start</span><p data-osp-src="140">Words</p></main>');
+      boot();
+      enter();
+      click(shadow().querySelector('.ed-tool[aria-label="Insert"]'));
+      expect(row("span.btn").querySelector(".ed-as-aa")).toBeNull();
+      expect(row("span.btn").textContent).toContain("Button");
+      expect(row("p").querySelector(".ed-as-aa")).not.toBeNull();
+    });
 
     it("folds an Insert category from its heading, and the arrow keys pass it by", () => {
       page("", '<main data-osp-src="100"><h2 data-osp-src="110">Hi</h2><button data-osp-src="140" class="btn">a</button><p data-osp-src="170">Words</p></main>');

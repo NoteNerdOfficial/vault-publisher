@@ -37,6 +37,8 @@
  */
 import { EDIT_PANEL } from "./editPanel";
 import { EDIT_TOOLS } from "./editTools";
+import { EDIT_MOVE } from "./editMove";
+import { EDIT_COMPONENTS } from "./editComponents";
 import { EDIT_DESCRIBE } from "./editDescribe";
 import { EDIT_ASSETS } from "./editAssets";
 import { EDIT_DECK } from "./editDeck";
@@ -664,7 +666,19 @@ const EDIT_LAYOUT = String.raw`
   }
 
   /* A border-box size in the units the element's own width and height use. */
+  /*
+   * The page's own zoom on an element (the overlay's pinch zoom is CSS zoom
+   * on the page). A rect is measured on screen, zoomed; a length written in
+   * CSS is not, so every rect turned into a length is divided by this.
+   */
+  function zoomOf(n) {
+    var z = n && n.currentCSSZoom;
+    return typeof z === "number" && z > 0 && isFinite(z) ? z : 1;
+  }
+
+  /* A border-box size measured on screen, as the CSS width or height that gives it. */
   function cssLength(target, dim, borderBox) {
+    borderBox = borderBox / zoomOf(target);
     var cs = window.getComputedStyle(target);
     if (cs.boxSizing === "border-box") return borderBox;
     var sides = dim === "width" ? ["left", "right"] : ["top", "bottom"];
@@ -821,25 +835,40 @@ const EDIT_LAYOUT = String.raw`
     return null;
   }
 
+  /* The padding box a positioned element is placed in, on screen (zoomed). */
   function placeOrigin(block) {
     if (!block) return { left: -window.scrollX, top: -window.scrollY, width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
     var r = block.getBoundingClientRect();
+    var z = zoomOf(block);
     return {
-      left: r.left + block.clientLeft - block.scrollLeft,
-      top: r.top + block.clientTop - block.scrollTop,
-      width: block.clientWidth,
-      height: block.clientHeight,
+      left: r.left + (block.clientLeft - block.scrollLeft) * z,
+      top: r.top + (block.clientTop - block.scrollTop) * z,
+      width: block.clientWidth * z,
+      height: block.clientHeight * z,
+    };
+  }
+
+  /*
+   * The left and top, in CSS pixels, that put target's border box at the
+   * screen point (x, y), placed against its containing block.
+   */
+  function cssSpot(target, x, y) {
+    var cs = window.getComputedStyle(target);
+    var origin = placeOrigin(containingBlock(target));
+    var z = zoomOf(target);
+    return {
+      left: (x - origin.left) / z - (parseFloat(cs.marginLeft) || 0),
+      top: (y - origin.top) / z - (parseFloat(cs.marginTop) || 0),
     };
   }
 
   function detach() {
     var target = selected;
     if (!target || busy || styleWhyNot(target)) return;
-    var cs = window.getComputedStyle(target);
     var r = target.getBoundingClientRect();
-    var origin = placeOrigin(containingBlock(target));
-    var left = Math.round(r.left - origin.left - (parseFloat(cs.marginLeft) || 0));
-    var top = Math.round(r.top - origin.top - (parseFloat(cs.marginTop) || 0));
+    var at = cssSpot(target, r.left, r.top);
+    var left = Math.round(at.left);
+    var top = Math.round(at.top);
     styleChange(
       target,
       [
@@ -861,37 +890,35 @@ const EDIT_LAYOUT = String.raw`
    */
   function freePlace(target, dx, dy) {
     var r = target.getBoundingClientRect();
-    var cs = window.getComputedStyle(target);
     var origin = placeOrigin(containingBlock(target));
-    var ml = parseFloat(cs.marginLeft) || 0;
-    var mt = parseFloat(cs.marginTop) || 0;
-    var left = r.left - origin.left - ml + dx;
-    var top = r.top - origin.top - mt + dy;
+    // dx and dy are on screen; everything below is in CSS pixels.
+    var z = zoomOf(target);
+    var at = cssSpot(target, r.left + dx, r.top + dy);
+    var left = at.left;
+    var top = at.top;
     var snapped = [];
     var guides = { x: null, y: null, origin: origin };
     function snap(value, size, room, names, axisName) {
       var stops = [0, (room - size) / 2, room - size];
       for (var i = 0; i < 3; i++) {
-        if (Math.abs(value - stops[i]) <= SNAP) {
+        if (Math.abs(value - stops[i]) * z <= SNAP) {
           snapped.push(names[i]);
-          // Where the line it lined up with is: an edge or the middle of the container.
-          guides[axisName] = i === 0 ? 0 : i === 1 ? room / 2 : room;
+          // Where the line it lined up with is, on screen: an edge or the middle of the container.
+          guides[axisName] = (i === 0 ? 0 : i === 1 ? room / 2 : room) * z;
           return stops[i];
         }
       }
       return value;
     }
-    left = snap(left, r.width, origin.width, ["left edge", "centre", "right edge"], "x");
-    top = snap(top, r.height, origin.height, ["top edge", "middle", "bottom edge"], "y");
+    left = snap(left, r.width / z, origin.width / z, ["left edge", "centre", "right edge"], "x");
+    top = snap(top, r.height / z, origin.height / z, ["top edge", "middle", "bottom edge"], "y");
     return { left: Math.round(left), top: Math.round(top), snapped: snapped, guides: guides };
   }
 
   function previewFree(target, dx, dy) {
     var spot = freePlace(target, dx, dy);
     var r = target.getBoundingClientRect();
-    var cs = window.getComputedStyle(target);
-    var origin = placeOrigin(containingBlock(target));
-    var now = { left: r.left - origin.left - (parseFloat(cs.marginLeft) || 0), top: r.top - origin.top - (parseFloat(cs.marginTop) || 0) };
+    var now = cssSpot(target, r.left, r.top);
     freeDrag.shown = { x: spot.left - now.left + freeDrag.shown.x, y: spot.top - now.top + freeDrag.shown.y };
     quiet(function () {
       target.style.setProperty("translate", freeDrag.shown.x + "px " + freeDrag.shown.y + "px");
@@ -958,7 +985,7 @@ const EDIT_LAYOUT = String.raw`
     });
     freeDrag = null;
     if (!shown.x && !shown.y) return;
-    var spot = freePlace(target, shown.x, shown.y);
+    var spot = freePlace(target, shown.x * zoomOf(target), shown.y * zoomOf(target));
     styleChange(target, [["left", spot.left + "px"], ["top", spot.top + "px"]], "position");
   }
 
@@ -1412,6 +1439,7 @@ export const EDIT_SCRIPT = `(function () {
 
   function act(body, what, apply, revert, after, failed) {
     if (group) body.group = group.id;
+    componentsBefore(body.op);
     send(
       body,
       function (data) {
@@ -1430,6 +1458,7 @@ export const EDIT_SCRIPT = `(function () {
           redone = [];
         }
         if (child && frameEl && frameEl.hasAttribute("data-osp-device")) self.shared.deviceEdited = true;
+        componentsAfter();
         if (after) after(data);
       },
       failed,
@@ -1540,23 +1569,28 @@ export const EDIT_SCRIPT = `(function () {
         if (selected === copy) selected = null;
       },
       function () {
-        if (then) {
-          pasted.push(copy);
-          then();
-          return;
-        }
-        select(copy);
-        message =
-          "Duplicated " + name + "." +
-          (hasIds(el) ? " The copy repeats the original's id, which the page's script may trip over." : "");
+        // A copy of a component is an instance of it.
+        instancify(copy, function () {
+          if (then) {
+            pasted.push(copy);
+            then();
+            return;
+          }
+          select(copy);
+          message =
+            "Duplicated " + name + "." +
+            (isInstance(copy) ? " The copy is an instance of " + copy.getAttribute(INST_ATTR) + "." : "") +
+            (hasIds(el) ? " The copy repeats the original's id, which the page's script may trip over." : "");
+          refresh();
+        }, fail);
       },
       fail,
     );
   }
 
   /* Puts el before or after target, or inside it when it is empty, in the file and on the page. */
-  function move(el, target, place) {
-    if (!el || !target || busy || whyNot(el) || whyNot(target)) return;
+  function move(el, target, place, then, fail) {
+    if (!el || !target || busy || whyNot(el) || whyNot(target)) return fail ? fail() : undefined;
     var name = label(el);
     var oldParent = null;
     var oldNext = null;
@@ -1583,7 +1617,9 @@ export const EDIT_SCRIPT = `(function () {
       function () {
         select(el);
         message = el.parentNode !== oldParent ? "Moved " + name + " into " + label(el.parentNode) + "." : "Moved " + name + ".";
+        if (then) then();
       },
+      fail,
     );
   }
 
@@ -1645,6 +1681,7 @@ export const EDIT_SCRIPT = `(function () {
       return;
     }
     clearState();
+    componentsReset();
     stepParts(entry.parts.slice().reverse(), "undo", function () {
       log.pop();
       redone.push(entry);
@@ -1667,6 +1704,7 @@ export const EDIT_SCRIPT = `(function () {
       return;
     }
     clearState();
+    componentsReset();
     stepParts(entry.parts, "redo", function () {
       redone.pop();
       log.push(entry);
@@ -1804,6 +1842,8 @@ export const EDIT_SCRIPT = `(function () {
       refresh();
       return;
     }
+    // The words change on the page as they are typed: components are read before.
+    componentsBefore("text");
     editing = {
       el: el,
       script: script,
@@ -2006,6 +2046,8 @@ export const EDIT_SCRIPT = `(function () {
 ${EDIT_COLOUR}
 ${EDIT_LAYOUT}
 ${EDIT_TOOLS}
+${EDIT_MOVE}
+${EDIT_COMPONENTS}
 ${EDIT_DECK}
 ${EDIT_PANEL}
 ${EDIT_VARIABLES}
@@ -2020,6 +2062,16 @@ ${EDIT_ASSETS}
 
   /* True while Space is held: the page works as in View mode until it is let go. */
   var passthrough = false;
+
+  /* The end of a press: a drop if it was a drag. */
+  function endPress() {
+    if (press && dragging) finishDrag();
+    if (dragging) dragged = true;
+    press = null;
+    dragging = false;
+    drop = null;
+    draw();
+  }
 
   function onPointer(event) {
     if (passthrough) return;
@@ -2051,6 +2103,11 @@ ${EDIT_ASSETS}
         event.preventDefault();
         event.stopImmediatePropagation();
       }
+      return;
+    }
+    // A drag ends wherever it is let go, over the panel or the bar included.
+    if (event.type === "pointerup" && press && dragging) {
+      endPress();
       return;
     }
     if (ours(event.target)) return;
@@ -2096,51 +2153,7 @@ ${EDIT_ASSETS}
       return;
     }
     if (event.type === "pointerup") {
-      if (press && dragging && press.copy && (drop || freeDrag)) {
-        if (freeDrag) {
-          var shown = freeDrag.shown;
-          var source = press.el;
-          var spot = freePlace(source, shown.x, shown.y);
-          quiet(function () {
-            if (freeDrag.before === null) source.style.removeProperty("translate");
-            else source.style.setProperty("translate", freeDrag.before);
-          });
-          showGuides(null);
-          freeDrag = null;
-          pasted = [];
-          runGroup([
-            function (next, stop) {
-              copyTo(source, source, "after", function () {
-                next();
-              }, stop);
-            },
-            function (next, stop) {
-              applyInlineProps(pasted[0], [["left", spot.left + "px"], ["top", spot.top + "px"]], "position", next, stop);
-            },
-          ], "copy of " + label(source), function () {
-            if (pasted[0]) selectMany([pasted[0]]);
-          });
-        } else if (drop.place !== "cell") {
-          pasted = [];
-          runGroup([
-            function (next, stop) {
-              copyTo(press.el, drop.target, drop.place, function () {
-                next();
-              }, stop);
-            },
-          ], "copy of " + label(press.el), function () {
-            if (pasted[0]) selectMany([pasted[0]]);
-          });
-        }
-      } else if (press && dragging && freeDrag) finishFree(press.el);
-      else if (press && dragging && drop && drop.place === "cell") {
-        styleChange(press.el, [["grid-column", String(drop.cell.col)], ["grid-row", String(drop.cell.row)]], "grid placement");
-      } else if (press && dragging && drop) move(press.el, drop.target, drop.place);
-      if (dragging) dragged = true;
-      press = null;
-      dragging = false;
-      drop = null;
-      draw();
+      endPress();
       return;
     }
 
@@ -2189,14 +2202,7 @@ ${EDIT_ASSETS}
       }
       if (dragging) {
         hovered = null;
-        if (positioned(press.el)) {
-          if (!freeDrag) freeDrag = { before: press.el.style.getPropertyValue("translate") || null, shown: { x: 0, y: 0 } };
-          previewFree(press.el, event.clientX - press.x - freeDrag.shown.x, event.clientY - press.y - freeDrag.shown.y);
-          draw();
-          return;
-        }
-        drop = dropAt(event.clientX, event.clientY, press.el);
-        draw();
+        dragTo(event.clientX, event.clientY, freeKey(event));
         return;
       }
     }
@@ -2210,6 +2216,16 @@ ${EDIT_ASSETS}
   }
 
   function onKey(event) {
+    // Cmd pressed or let go during a drag swaps free and layout without a move of the pointer.
+    if (dragging && press && (event.key === "Meta" || event.key === "Control")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type !== "keypress" && press.lx !== undefined && freeKey(event) !== press.swap) {
+        dragTo(press.lx, press.ly, freeKey(event));
+        refresh();
+      }
+      return;
+    }
     if (ours(event.target)) {
       // Typing in a field of ours keeps every key, and a focused button of
       // ours keeps plain keys (Enter, Space and the arrows work it). A
@@ -2512,6 +2528,7 @@ ${EDIT_ASSETS}
     unslideBtn.classList.add("ed-quiet", "ed-tool");
     unslideBtn.hidden = true;
     var historyBtn = barButton("history", "History", "History: every edit this session, with Undo to here", showHistory);
+    var panelBtn = barButton("sidebar", "Panel", "Keep the panel open with nothing selected (it opens on its own when something is)", togglePanel);
     var describeBtn = barButton("describe", "Describe", "Describe a change here for an AI coding tool, with the code behind it (/)", openDescribe);
     describeBtn.classList.add("ed-describe-btn");
     describeBtn.appendChild(el("kbd", "ed-key", "/"));
@@ -2520,7 +2537,7 @@ ${EDIT_ASSETS}
     var reloadBtn = barButton("reload", "Reload", "Reload the page from the file", function () {
       location.reload();
     });
-    [undoBtn, redoBtn, historyBtn].forEach(function (b) {
+    [undoBtn, redoBtn, historyBtn, panelBtn].forEach(function (b) {
       b.classList.add("ed-quiet");
     });
     /*
@@ -2542,7 +2559,7 @@ ${EDIT_ASSETS}
     group("edit", [textBtn, copyBtn, hideBtn, deleteBtn]);
     group("add", [tools.frame, tools.rect, tools.text, tools.image, moreBtn, slideBtn, unslideBtn]);
     group("describe", [describeBtn]);
-    group("history", [undoBtn, redoBtn, historyBtn, reloadBtn]);
+    group("history", [undoBtn, redoBtn, historyBtn, panelBtn, reloadBtn]);
     var insertMenu = el("div", "ed-menu ed-insert");
     insertMenu.hidden = true;
     bar.appendChild(crumbs);
@@ -2581,6 +2598,7 @@ ${EDIT_ASSETS}
       slideBtn: slideBtn,
       unslideBtn: unslideBtn,
       historyBtn: historyBtn,
+      panelBtn: panelBtn,
       describeBtn: describeBtn,
       describe: describe,
       stack: stack,
@@ -2838,7 +2856,8 @@ ${EDIT_ASSETS}
   function drawDrop() {
     var line = ui.dropLine;
     var shown = placing ? (placePress ? placePress.spot : spot) : dragging ? drop : null;
-    var parent = placing && shown && shown.parent && shown.place !== "inside" ? shown.parent : null;
+    var parent = placing && shown && shown.parent && shown.place !== "inside" ? shown.parent
+      : dragging && press && press.free ? press.host : null;
     place(ui.dropParent, parent);
     if (placing && shown && !shown.target) shown = null;
     if (!shown) {
@@ -3045,16 +3064,7 @@ ${EDIT_ASSETS}
       ui.status.textContent = placingHint();
       ui.status.setAttribute("data-placing", "");
     } else ui.status.removeAttribute("data-placing");
-    if (dragging) {
-      ui.status.textContent = drop && drop.place === "cell"
-        ? "Drop to place it in column " + drop.cell.col + ", row " + drop.cell.row + "."
-        : drop && drop.place === "inside"
-        ? "Drop to put it inside " + label(drop.target) + "."
-        : drop
-        ? "Drop to put it " + drop.place + " " + label(drop.target) +
-          (drop.target.parentElement !== (press && press.el.parentElement) ? ", in " + label(drop.target.parentElement) : "") + "."
-        : "Drag over where it should go.";
-    }
+    if (dragging) ui.status.textContent = dragHint();
     var list = targets();
     var can = !!selected && !blocked && !busy && !editing;
     var all = list.length > 0 && !busy && !editing && list.every(function (n) {
@@ -3097,6 +3107,7 @@ ${EDIT_ASSETS}
     else if (ui.insertMenu.hidden) ui.moreBtn.removeAttribute("aria-expanded");
     syncAssets();
     ui.historyBtn.disabled = !log.length;
+    ui.panelBtn.setAttribute("aria-pressed", self.shared.panelPinned ? "true" : "false");
     ui.describeBtn.disabled = !selected || !!describing;
     ui.describeBtn.toggleAttribute("data-armed", !!describing);
     // The prompt takes the message line's place while it is open.
@@ -3177,6 +3188,7 @@ ${EDIT_ASSETS}
       stopPlacing();
       assetsOpen = false;
       if (ui && ui.assets) ui.assets.hidden = true;
+      if (ui) endLift();
       press = null;
       dragging = false;
       drop = null;
@@ -3207,6 +3219,7 @@ ${EDIT_ASSETS}
         ui.layer.hidden = true;
         ui.bar.hidden = true;
       }
+      if (!child && self.shared) self.shared.panelPeek = false;
       if (!child && host) {
         host.wrap.removeAttribute("data-bare");
         if (bareHint) bareHint.hidden = true;
@@ -3311,6 +3324,11 @@ export const EDIT_CSS = `
 .osp-overlay .ed-sel[data-locked] .ed-handle, .osp-overlay .ed-sel[data-typing] .ed-handle { display: none; }
 .osp-overlay .ed-drop { position: fixed; background: var(--co-pin); border-radius: 2px; pointer-events: none; }
 .osp-overlay .ed-drop[hidden] { display: none; }
+/* A dragged layer, lifted: a copy with the page's look, following the pointer. */
+/* Every node of the copy: it carries the page's own pointer-events, which would catch the drop. */
+.osp-overlay .ed-lift, .osp-overlay .ed-lift * { pointer-events: none !important; }
+.osp-overlay .ed-lift { position: fixed; opacity: 0.92; filter: drop-shadow(0 6px 18px rgba(16, 18, 22, 0.28)); }
+.osp-overlay .ed-lift-outline { outline: 1.5px solid var(--co-pin); background: rgba(212, 66, 30, 0.08); }
 .osp-overlay .ed-drop[data-box] { background: rgba(212, 66, 30, 0.12); outline: 2px dashed var(--co-pin); outline-offset: -2px; }
 .osp-overlay .ed-guide { position: fixed; background: #e5398f; pointer-events: none; }
 .osp-overlay .ed-guide[hidden] { display: none; }
@@ -3369,6 +3387,7 @@ export const EDIT_CSS = `
 .osp-overlay .ed-danger:not(:disabled):hover { color: var(--co-danger); }
 .osp-overlay .ed-danger:not(:disabled):hover svg { color: var(--co-danger); }
 .osp-overlay .ed-btn[aria-expanded] { background: var(--co-bg-2); border-color: var(--co-fg-3); }
+.osp-overlay .ed-btn[aria-pressed="true"] { background: var(--co-bg-2); border-color: var(--co-fg-3); }
 
 /* Describe: the prompt in the bar, the stack of changes, the markers */
 .osp-overlay .ed-describe-btn { color: #7c4dff; border-color: rgba(124, 77, 255, 0.45); }
@@ -3645,6 +3664,21 @@ export const EDIT_CSS = `
 .osp-overlay .ep-seg button:hover { color: var(--co-fg); }
 .osp-overlay .ep-seg button[data-on] { background: var(--co-bg); color: var(--co-fg); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 .osp-overlay .ep-seg button:focus-visible { outline: 2px solid var(--co-pin); outline-offset: -1px; }
+/* Buttons that do something, in a segment's frame: Alignment, rotate and flip. */
+.osp-overlay .ep-seg-buttons button:hover:not(:disabled) { background: var(--co-bg); color: var(--co-fg); }
+.osp-overlay .ep-seg button:disabled { opacity: 0.35; cursor: default; }
+/* Gap, Space between, Space around. */
+.osp-overlay .ep-radios { display: flex; flex-direction: column; gap: 4px; }
+.osp-overlay .ep-radio { display: flex; align-items: center; gap: 6px; color: var(--co-fg-2); cursor: pointer; font-size: 11px; white-space: nowrap; }
+.osp-overlay .ep-radio input { accent-color: var(--co-pin); margin: 0; }
+/* Create component, and a component's name. */
+.osp-overlay .ep-make-component { justify-content: center; }
+.osp-overlay .ep-component { display: flex; align-items: center; gap: 6px; color: #7c4dff; }
+.osp-overlay .ep-component .ep-text { color: var(--co-fg); }
+.osp-overlay .ep-component-box { display: flex; flex-direction: column; gap: 6px; }
+.osp-overlay .ep-component-name { flex: 1; font-weight: 600; }
+.osp-overlay .ep-component-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.osp-overlay .ep-component-box .ep-row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* a button that looks like one: Detach, Add auto layout, Add a fill */
 .osp-overlay .ep-action {

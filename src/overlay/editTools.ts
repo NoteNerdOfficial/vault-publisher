@@ -199,8 +199,11 @@ export const EDIT_TOOLS = String.raw`
         if (selected === copy) selected = null;
       },
       function () {
-        pasted.push(copy);
-        if (then) then(copy);
+        // A copy of a component is an instance of it.
+        instancify(copy, function () {
+          pasted.push(copy);
+          if (then) then(copy);
+        }, fail);
       },
       fail,
     );
@@ -241,6 +244,9 @@ export const EDIT_TOOLS = String.raw`
     });
     pasted = [];
     var anchor = target;
+    // One layer pasted into another place is asked about its look, as a drag is.
+    var look = live.length === 1 ? lookOf(live[0]) : null;
+    var from = live[0].parentElement;
     runGroup(
       live.map(function (n) {
         return function (next, stop) {
@@ -253,6 +259,10 @@ export const EDIT_TOOLS = String.raw`
       "paste",
       function () {
         if (pasted.length) selectMany(pasted.slice());
+        if (look && pasted.length === 1 && pasted[0].parentElement !== from) {
+          offerLook(pasted[0], look);
+          refresh();
+        }
       },
     );
   }
