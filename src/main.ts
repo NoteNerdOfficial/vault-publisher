@@ -14,6 +14,7 @@ import {
   SiteConfig,
   isScopeChosen,
   selectNotes,
+  siteLinkTargets,
 } from "./publish/buildSite";
 import {
   SourceLinkSettings,
@@ -153,11 +154,15 @@ import { inArea, normalizeArea } from "./github/treePlan";
 import { dropRootOnlyFiles } from "./publish/siteFolder";
 import { confirmRemoveOldCopy, confirmTakeover } from "./ui/confirmTakeover";
 import {
-  commandIdFor,
+  concernsFolder,
+  isOwnManifest,
+  nestedSites,
+  ownerIdFor,
   parseExtraPublishes,
-  planExtraFiles,
-  problemsWith,
+  sitesToPublish,
+  urlBetweenSites,
   type ExtraPublish,
+  type SiteSpec,
 } from "./publish/extraPublish";
 import { registerCaptureView } from "./render/basesCaptureView";
 import { WhatsNewModal, latestRelease, releaseToShow } from "./ui/whatsNew";
@@ -443,7 +448,7 @@ const DEFAULT_SETTINGS: Settings = {
   // build before it did. A site is only encrypted once somebody has typed a
   // password and knows they will need it again to read their own pages.
   publishPassword: "",
-  // None: an extra publish is something somebody sets up by naming a folder.
+  // None: an added folder is something somebody sets up by naming a folder.
   extraPublishes: [],
   // Off, and blank. Off because a link in the bar is a decision about the
   // published site and not one to make on somebody's behalf; blank because
@@ -564,7 +569,6 @@ export default class VaultPublisherPlugin extends Plugin {
       name: "Publish site to GitHub",
       callback: () => void this.publish(),
     });
-    this.registerExtraCommands();
     this.addCommand({
       id: "import-review-comments",
       name: "Import review comments",
@@ -966,8 +970,6 @@ export default class VaultPublisherPlugin extends Plugin {
       relay: { ...this.settings.relay, token: relayToken },
       publishPassword: password,
     });
-    // A row renamed, added or removed is a command renamed, added or removed.
-    this.registerExtraCommands();
   }
 
   /** Confirms the token works and says which account it belongs to. */
@@ -986,7 +988,114 @@ export default class VaultPublisherPlugin extends Plugin {
 
   // -- build ---------------------------------------------------------------
 
-  private async build(overrides?: Partial<SiteConfig>): Promise<BuildResult> {
+  /** What every site of a build shares: the settings, and our own folders. */
+  private baseConfig(): SiteConfig {
+    return {
+      ...this.settings.site,
+      // Named here rather than stored in settings, because these are this
+      // plugin's own folders and not the user's business. Publishing HTML
+      // files as-is makes the preview folder selectable input, and a build
+      // that read its own last output would publish the site inside the
+      // site, again on every build.
+      outputFolders: [OUTPUT_FOLDER, PREVIEW_FOLDER],
+      // Resolved here rather than in the build, for the same reason the
+      // tracker's name is: the build is given an answer, and the settings
+      // this question needs -- the publish target and its API host -- are
+      // not ones it has. A preview resolves it too, which is the point of
+      // a preview: the link is in the bar where it will be on the site.
+      sourceUrl:
+        resolveSourceUrl(this.settings.sourceLink, this.settings.github) ?? undefined,
+    };
+  }
+
+  /**
+   * Every site a build or publish makes: the main one, then each added
+   * folder, which only a one-folder scope has. See `publish/extraPublish.ts`.
+   */
+  private sites(): SiteSpec[] {
+    return sitesToPublish({
+      scope: this.settings.site.folder,
+      siteFolder: this.settings.github.siteFolder,
+      rows: this.settings.extraPublishes,
+      mainOwner: MAIN_PUBLISH,
+    });
+  }
+
+  /** A site as the log and the report name it. */
+  private siteLabel(site: SiteSpec): string {
+    if (site.main) return "Main site";
+    return `${site.folder}, at ${site.at ? `${site.at}/` : "the root"}`;
+  }
+
+  /**
+   * One site's own config: its folder, the folders inside it that other
+   * sites build, and where their pages are as seen from it.
+   *
+   * `placed` is where a site sits for the links between them: on the
+   * branch for a publish, and for a preview, the main site at the top of
+   * the preview folder and each added folder at its site path.
+   */
+  private siteConfig(
+    site: SiteSpec,
+    sites: SiteSpec[],
+    placed: (site: SiteSpec) => string,
+  ): SiteConfig {
+    const base = this.baseConfig();
+    const own = (s: SiteSpec): SiteConfig => ({
+      ...base,
+      // The main site's scope as stored: null is a scope made by a
+      // frontmatter flag alone, which "" would widen to the whole vault.
+      folder: s.main ? base.folder : s.folder,
+      homeNote: s.main ? base.homeNote : undefined,
+      publishedElsewhere: nestedSites(s, sites).map((o) => ({ folder: o.folder, at: o.at })),
+      // An added folder keeps the entries that concern it, and only those.
+      ...(s.main
+        ? {}
+        : {
+            excludeFolders: parseExcludeFolders(base.excludeFolders).filter((entry) =>
+              concernsFolder(entry, s.folder),
+            ),
+            publishWholeFolders: (Array.isArray(base.publishWholeFolders)
+              ? base.publishWholeFolders
+              : []
+            ).filter((entry) => concernsFolder(String(entry?.folder ?? ""), s.folder)),
+          }),
+    });
+    if (sites.length === 1) return own(site);
+    const elsewhereTargets = sites
+      .filter((other) => other !== site)
+      .flatMap((other) =>
+        siteLinkTargets(this.app, own(other)).map((target) => ({
+          ...target,
+          url: urlBetweenSites(placed(site), placed(other), target.url),
+        })),
+      );
+    return { ...own(site), elsewhereTargets };
+  }
+
+  /**
+   * Builds every site, writes one report for them all, and returns each
+   * site with what it built. `overrides` are per site: the comment key of
+   * an added folder differs from the main site's.
+   */
+  private async buildSites(
+    overrides: (site: SiteSpec) => Partial<SiteConfig>,
+    preview: boolean,
+  ): Promise<Array<{ site: SiteSpec; result: BuildResult }>> {
+    const sites = this.sites();
+    const placed = (site: SiteSpec) => (preview && site.main ? "" : site.at);
+    const built: Array<{ site: SiteSpec; result: BuildResult }> = [];
+    for (const site of sites) {
+      const config = { ...this.siteConfig(site, sites, placed), ...overrides(site) };
+      built.push({ site, result: await this.build(config) });
+    }
+    await this.writeBuildReport(
+      built.map(({ site, result }) => ({ label: this.siteLabel(site), result })),
+    );
+    return built;
+  }
+
+  private async build(config: SiteConfig): Promise<BuildResult> {
     // Chromium defers work in a window nobody is looking at, and publishing
     // is exactly when someone goes to do something else. Measured
     // backgrounded: a 50ms wait took 3,485ms. It is not only our waits that
@@ -998,34 +1107,10 @@ export default class VaultPublisherPlugin extends Plugin {
     // is restored afterwards even if it throws.
     const restoreThrottling = suspendBackgroundThrottling();
     try {
-      const config: SiteConfig = {
-        ...this.settings.site,
-        // Named here rather than stored in settings, because these are this
-        // plugin's own folders and not the user's business. Publishing HTML
-        // files as-is makes the preview folder selectable input, and a build
-        // that read its own last output would publish the site inside the
-        // site, again on every build.
-        outputFolders: [OUTPUT_FOLDER, PREVIEW_FOLDER],
-        // Resolved here rather than in the build, for the same reason the
-        // tracker's name is: the build is given an answer, and the settings
-        // this question needs -- the publish target and its API host -- are
-        // not ones it has. A preview resolves it too, which is the point of
-        // a preview: the link is in the bar where it will be on the site.
-        sourceUrl:
-          resolveSourceUrl(this.settings.sourceLink, this.settings.github) ?? undefined,
-        // Only the rows that can be published: a row with a problem is one
-        // somebody is still filling in, and leaving its folder out of the
-        // site on its account would take pages away for nothing.
-        publishedElsewhere: this.publishableExtras(),
-        siteFolder: this.mainSiteFolder(),
-        ...overrides,
-      };
-      const result = await buildSite(this.app, config, (done, total, path) => {
+      return await buildSite(this.app, config, (done, total, path) => {
         this.progress?.(`Rendering ${path}`, done, total);
         if (done % 25 === 0) new Notice(`Rendering ${done + 1}/${total}`, 1000);
       });
-      await this.writeBuildReport(result);
-      return result;
     } finally {
       restoreThrottling();
     }
@@ -1065,40 +1150,68 @@ export default class VaultPublisherPlugin extends Plugin {
     // no repository would otherwise put a Send action in every preview that
     // could only ever answer with the reason it cannot work.
     const target = resolveTarget(this.settings.relay, this.settings.github);
-    const result = await this.build({
-      previewBuild: true,
-      reviewOverlay: overlay.enabled
-        ? {
-            reviewer: overlay.reviewer,
-            autoReopen: overlay.autoReopen,
-            tracker:
-              typeof target === "string" ? undefined : TRACKER_NAME[target.provider],
-          }
-        : undefined,
-    });
+    const reviewOverlay = overlay.enabled
+      ? {
+          reviewer: overlay.reviewer,
+          autoReopen: overlay.autoReopen,
+          tracker:
+            typeof target === "string" ? undefined : TRACKER_NAME[target.provider],
+        }
+      : undefined;
+    const built = await this.buildSites(() => ({ previewBuild: true, reviewOverlay }), true);
+    const results = built.map((entry) => entry.result);
+    const sum = (count: (result: BuildResult) => number) =>
+      results.reduce((n, result) => n + count(result), 0);
 
     // A preview is how someone checks a filter, so an empty one is a result
     // rather than a fault. It still has to say so: an empty preview folder
     // and a preview that was never written look identical on disk.
-    if (result.selectedCount === 0 && result.htmlFiles.published === 0) {
+    if (sum((r) => r.selectedCount) === 0 && sum((r) => r.htmlFiles.published) === 0) {
       new Notice(
         `Vault Publisher: no notes matched (${this.describeScope()}).`,
         8000,
       );
     }
 
+    /*
+     * Where each site goes in the preview: the main one at the top, which
+     * is where every link to the preview and every comment already points,
+     * and each added folder at its site path. An added folder at the root
+     * of the site has no room beside the main site here, so it is left out
+     * of the preview and said so.
+     */
     const adapter = this.app.vault.adapter;
     const written = new Set<string>();
-    for (const file of result.files) {
-      const target = normalizePath(`${PREVIEW_FOLDER}/${file.path}`);
-      const dir = target.slice(0, target.lastIndexOf("/"));
-      if (dir && !(await adapter.exists(dir))) await adapter.mkdir(dir);
-      if (typeof file.content === "string") {
-        await adapter.write(target, file.content);
-      } else {
-        await adapter.writeBinary(target, file.content);
+    const sources: Array<{ url: string; sourcePath: string }> = [];
+    for (const { site, result } of built) {
+      const prefix = site.main ? "" : site.at;
+      if (!site.main && !prefix) {
+        new Notice(
+          `Vault Publisher: ${site.folder} is published at the root of the site, ` +
+            "where the preview shows the main site, so it is not in the preview.",
+          10000,
+        );
+        continue;
       }
-      written.add(target);
+      const into = (path: string) => (prefix ? `${prefix}/${path}` : path);
+      for (const file of result.files) {
+        const target = normalizePath(`${PREVIEW_FOLDER}/${into(file.path)}`);
+        const dir = target.slice(0, target.lastIndexOf("/"));
+        if (dir && !(await adapter.exists(dir))) await adapter.mkdir(dir);
+        if (typeof file.content === "string") {
+          await adapter.write(target, file.content);
+        } else {
+          await adapter.writeBinary(target, file.content);
+        }
+        written.add(target);
+      }
+      for (const source of [
+        ...result.htmlFiles.sources,
+        ...result.htmlFiles.stylesheets,
+        ...result.htmlFiles.scripts,
+      ]) {
+        sources.push({ url: into(source.url.replace(/^\/+/, "")), sourcePath: source.sourcePath });
+      }
     }
 
     // What the build stopped producing has to go, or a renamed note leaves a
@@ -1108,7 +1221,7 @@ export default class VaultPublisherPlugin extends Plugin {
       console.warn(`vault-publisher: could not remove ${failure.path}: ${failure.reason}`);
     }
 
-    await this.savePreviewSources([...result.htmlFiles.sources, ...result.htmlFiles.stylesheets, ...result.htmlFiles.scripts]);
+    await this.savePreviewSources(sources);
 
     const removed = pruned.removed.length
       ? `, removed ${pruned.removed.length} stale ${pruned.removed.length === 1 ? "file" : "files"}`
@@ -1116,31 +1229,23 @@ export default class VaultPublisherPlugin extends Plugin {
     // Counted separately because they are built differently: an as-is page
     // was copied, not rendered, so folding it into the page count would
     // report a render that never happened.
-    const asIs = result.htmlFiles.published
-      ? `, ${result.htmlFiles.published} as-is`
-      : "";
+    const asIsCount = sum((r) => r.htmlFiles.published);
+    const asIs = asIsCount ? `, ${asIsCount} as-is` : "";
+    const siteCount = built.length > 1 ? ` across ${built.length} sites` : "";
     new Notice(
-      `Built ${result.pages.length} pages${asIs} in ${Math.round(result.totalMs)}ms${removed} -> ${PREVIEW_FOLDER}/`,
+      `Built ${sum((r) => r.pages.length)} pages${asIs}${siteCount} in ` +
+        `${Math.round(sum((r) => r.totalMs))}ms${removed} -> ${PREVIEW_FOLDER}/`,
     );
 
     /*
-     * The pages that published perfectly and will render nothing.
-     *
-     * Said here as well as in the report and on the page itself, because
-     * this is the moment before somebody opens the preview and the three
-     * reach them at different times: this one gets there first, the page
-     * explains itself to whoever lands on it, and the report is what is
-     * still there tomorrow. An unbuilt `src/index.html` is the whole reason
-     * -- a blank preview with no explanation anywhere near it is how a day
-     * goes missing.
-     */
-    /*
      * A folder published whole that serves no page at its own address.
-     * Said here as well as in the report for the same reason the shell
-     * warning is: this is the moment before somebody opens the preview,
-     * clicks through to the app, and gets a 404 with nothing to explain it.
+     * Said here as well as in the report, because this is the moment before
+     * somebody opens the preview, clicks through to the app, and gets a 404
+     * with nothing to explain it.
      */
-    const headless = result.wholeFolders.filter((tally) => tally.count && !tally.hasIndex);
+    const headless = results.flatMap((r) =>
+      r.wholeFolders.filter((tally) => tally.count && !tally.hasIndex),
+    );
     if (headless.length) {
       new Notice(
         `Vault Publisher: ${headless.length} published folder(s) have no ` +
@@ -1151,7 +1256,13 @@ export default class VaultPublisherPlugin extends Plugin {
       );
     }
 
-    const shells = result.htmlFiles.appShells.length;
+    /*
+     * The pages that published perfectly and will render nothing. Said here
+     * as well as in the report and on the page itself: an unbuilt
+     * `src/index.html` and a blank preview with no explanation anywhere
+     * near it is how a day goes missing.
+     */
+    const shells = sum((r) => r.htmlFiles.appShells.length);
     if (shells) {
       new Notice(
         `Vault Publisher: ${shells} published ${shells === 1 ? "page is" : "pages are"} ` +
@@ -1162,9 +1273,8 @@ export default class VaultPublisherPlugin extends Plugin {
       );
     }
 
-    const leftBehind = result.htmlFiles.unreferenced.reduce(
-      (n, group) => n + group.files.length,
-      0,
+    const leftBehind = sum((r) =>
+      r.htmlFiles.unreferenced.reduce((n, group) => n + group.files.length, 0),
     );
     if (leftBehind) {
       new Notice(
@@ -2356,71 +2466,43 @@ export default class VaultPublisherPlugin extends Plugin {
         }
       }
 
-      const result = await this.build({
-        /*
-         * The overlay in the published site, when it was asked for.
-         *
-         * `published` is what keeps the vault out of it: the comment key
-         * becomes each page's own URL rather than the note behind it. And
-         * commenting is a second switch, so the normal shape of this is a
-         * site whose readers can read a review and not write one.
-         */
-        reviewOverlay: overlay.onPublish
-          ? {
-              // No reviewer name: that is the owner's own name for their
-              // preview. Written into every published page, it prefilled
-              // every reader's comments with it -- so readers were never
-              // asked for theirs -- and published it besides.
-              published: true,
-              // Sharing is a way of writing comments, so it turns writing on.
-              comments: overlay.publishComments || Boolean(shared),
-              // Only for the file route. With sharing on its field is not
-              // shown, and an address nobody can see must not be published.
-              contact: shared ? undefined : overlay.publishContact,
-              autoReopen: overlay.autoReopen,
-              shared,
-            }
-          : undefined,
-      });
-      say(`built ${result.pages.length} pages, ${result.files.length} files`);
+      const built = await this.buildSites(
+        (site) => ({
+          /*
+           * The overlay in the published site, when it was asked for.
+           *
+           * `published` is what keeps the vault out of it: the comment key
+           * becomes each page's own URL rather than the note behind it. And
+           * commenting is a second switch, so the normal shape of this is a
+           * site whose readers can read a review and not write one.
+           */
+          reviewOverlay: overlay.onPublish
+            ? {
+                // No reviewer name: that is the owner's own name for their
+                // preview. Written into every published page, it prefilled
+                // every reader's comments with it -- so readers were never
+                // asked for theirs -- and published it besides.
+                published: true,
+                // Sharing is a way of writing comments, so it turns writing on.
+                comments: overlay.publishComments || Boolean(shared),
+                // Only for the file route. With sharing on its field is not
+                // shown, and an address nobody can see must not be published.
+                contact: shared ? undefined : overlay.publishContact,
+                autoReopen: overlay.autoReopen,
+                shared,
+                keyPrefix: this.commentKeyPrefix(site),
+              }
+            : undefined,
+        }),
+        false,
+      );
 
-      /*
-       * Encrypting the site, when one was asked for.
-       *
-       * After the build and before the manifest, so that what is diffed,
-       * uploaded and recorded is what will actually be served. In place,
-       * because every count and every check below this point should be
-       * about the files going out rather than the ones that were built.
-       *
-       * Note what this is not: a login. See `encrypt.ts`.
-       */
-      // Already in the clear: settings are revealed once at load, like the
-      // two tokens beside it.
-      const password = this.settings.publishPassword;
-      if (password) {
-        const locked = await lockSite(
-          result.files,
-          password,
-          undefined,
-          this.settings.site.startTheme,
-        );
-        result.files.length = 0;
-        result.files.push(...locked.files);
-        say(
-          `locked ${locked.pages} pages and ${locked.assets} attachments behind a password`,
-        );
-      }
-
-      // A site in a folder leaves the root's files to the root. After the
-      // lock, which passes these through untouched.
-      if (area) {
-        say(`publishing into ${area}/ of the site`);
-        const dropped = dropRootOnlyFiles(result.files);
-        if (dropped.includes("CNAME")) {
-          say(
-            `custom domain not written: only a publish at the root of the site ` +
-              `sets it, and this one is in ${area}/`,
-          );
+      for (const { site, result } of built) {
+        if (built.length > 1) say(`-- ${this.siteLabel(site)}`);
+        if (!(await this.prepareSite(site, result, say))) {
+          if (built.length > 1) say("nothing was committed, for any site");
+          await this.writePublishLog(log);
+          return;
         }
       }
 
@@ -2436,267 +2518,330 @@ export default class VaultPublisherPlugin extends Plugin {
        * the mapping wrong.
        */
       if (overlay.onPublish) {
-        await this.writePageMap(result.pages);
-        say(`recorded ${result.pages.length} page sources for review imports`);
+        const pages = built.flatMap(({ site, result }) =>
+          result.pages.map((page) => ({
+            url: `${this.commentKeyPrefix(site) ?? ""}${page.url}`,
+            sourcePath: page.sourcePath,
+          })),
+        );
+        await this.writePageMap(pages);
+        say(`recorded ${pages.length} page sources for review imports`);
       }
 
-      // Before anything else is checked. A publish sends a complete tree, so
-      // committing a build that selected nothing does not publish an empty
-      // site -- it replaces a live one with an empty site. The likeliest
-      // cause is a folder that does not exist, which is a typo away.
-      // A site of nothing but hand-written HTML pages is a real site, so
-      // the guard asks whether the build produced *any* page -- it exists to
-      // stop an empty tree replacing a live site, not to insist on notes.
-      if (result.selectedCount === 0 && result.htmlFiles.published === 0) {
-        say(`ABORTED: no notes matched (${this.describeScope()})`);
-        await this.writePublishLog(log);
-        return;
-      }
 
-      // Said here as well as in the build report: a note or an attachment
-      // that did not make it is exactly the thing someone needs to be told
-      // without going looking.
-      for (const skip of result.skipped) {
-        say(`SKIPPED ${skip.path}: ${skip.reason}`);
+      for (const { site, result } of built) {
+        if (built.length > 1) say(`-- committing ${this.siteLabel(site)}`);
+        await this.commitToSite(client, {
+          files: result.files,
+          area: site.at,
+          // The site path, not the vault folder: the message is on the branch.
+          // Pages and prototypes both: an added folder may be a prototype
+          // alone, and "Publish 0 pages" reads as a publish of nothing.
+          message: site.main
+            ? `Publish ${result.pages.length} pages from Obsidian`
+            : `Publish ${result.pages.length + result.htmlFiles.published} pages to ` +
+              `${site.at ? `${site.at}/` : "the root"} from Obsidian`,
+          say,
+          log,
+          owner: site.owner,
+          isOwn: site.main
+            ? (holder) => holder === MAIN_PUBLISH
+            : (holder) => isOwnManifest(holder, site, site.at),
+          protectMainSite: !site.main,
+          /*
+           * A site that was locked and is not any more still has a worker
+           * registered in every browser that unlocked it, and a browser keeps
+           * a worker whose script has gone. So the script is replaced with
+           * one that removes itself, and kept from then on: there is no
+           * telling when the last of those browsers will come back.
+           */
+          beforeDiff: (previous) => {
+            if (
+              !this.settings.publishPassword &&
+              previous.files[SERVICE_WORKER_PATH] &&
+              !result.files.some((file) => file.path === SERVICE_WORKER_PATH)
+            ) {
+              result.files.push({ path: SERVICE_WORKER_PATH, content: RETIRED_SERVICE_WORKER });
+            }
+          },
+        });
       }
-
-      // Folders published whole, which is the setting most likely to put
-      // something on a live site that nobody looked at: the files were never
-      // referenced, so nobody has clicked them either. The count is the
-      // thing to read, and an entry that matched nothing is a warning
-      // because it means the application did not go out at all.
-      if (result.wholeFolders.length) {
-        say(
-          `published ${result.wholeFolderFiles} file(s) whole from ` +
-            `${result.wholeFolders.length} folder(s)`,
-        );
-        for (const tally of result.wholeFolders.filter((row) => !row.count)) {
-          say(
-            `WARNING: "${tally.entry}" is set to be published whole but holds ` +
-              `no files -- check the path, or build the app first`,
-          );
-        }
-        // The one that changes an address somebody may have shared.
-        for (const tally of result.wholeFolders.filter((row) => row.at === "" && row.count)) {
-          say(`"${tally.entry}" is the front page of this site`);
-        }
-      }
-
-      // What the author asked to be left out, and what it cost. A publish is
-      // the moment this matters: a folder excluded is a folder that was on
-      // the live site until now, and one that excluded nothing is a setting
-      // that is not protecting what its author thinks it is.
-      // Each extra publish's folder, which this site leaves to it. Said once
-      // per folder, and with the clash spelled out when "Publish folders
-      // whole" names the same files.
-      for (const row of result.elsewhere) {
-        const where = row.at ? `${row.at.replace(/^\/+|\/+$/g, "")}/` : "the root";
-        say(
-          `left out ${row.folder} (${row.leftOut} file(s)): published separately ` +
-            `as "${row.name}" to ${where}` +
-            (row.linkedFrom ? `, linked from ${row.linkedFrom} page(s)` : ""),
-        );
-        if (row.alsoWhole) {
-          say(
-            `WARNING: "Publish folders whole" also names files in ${row.folder}; ` +
-              `the extra publish "${row.name}" has them, so remove that entry`,
-          );
-        }
-      }
-
-      if (result.excluded.length) {
-        const kept = result.excluded.reduce((n, row) => n + row.count, 0);
-        say(`excluded folders left out ${kept} file(s)`);
-        const missed = result.excluded.filter((row) => row.count === 0);
-        for (const row of missed) {
-          say(
-            `WARNING: nothing in this build matched the excluded path "${row.entry}" ` +
-              `-- check it against the vault`,
-          );
-        }
-      }
-
-      // Somebody else's code, which is not published and is worth one line
-      // when it is there. A prototype in the vault brings its dependencies
-      // with it, and a build that quietly rendered every package's README
-      // was the slowest thing this plugin did.
-      if (result.dependencies.files) {
-        say(
-          `skipped ${result.dependencies.files} file(s) in ` +
-            `${result.dependencies.folders.length} dependency folder(s): ` +
-            result.dependencies.folders.slice(0, 3).join(", ") +
-            (result.dependencies.folders.length > 3 ? ", ..." : ""),
-        );
-      }
-
-      // Said for the same reason as the skips: a page that went out
-      // untouched is a page none of the checks below apply to.
-      if (result.htmlFiles.published) {
-        say(
-          `published ${result.htmlFiles.published} HTML file(s) as-is` +
-            (result.htmlFiles.companions
-              ? `, with ${result.htmlFiles.companions} referenced file(s)`
-              : ""),
-        );
-        // Where they went, and that the file tree is not where to look for
-        // them. Without this the next step is hunting the tree for a page
-        // that published perfectly well.
-        for (const page of result.htmlFiles.publishedPages) say(`  ${page}`);
-        say("  these are in the site's file tree; everything else is notes only");
-      }
-      if (result.htmlFilesNotEnabled) {
-        say(
-          `${result.htmlFilesNotEnabled} HTML file(s) in scope were not published: ` +
-            "turn on 'Publish HTML files as-is' in settings",
-        );
-      }
-      if (result.htmlFiles.appShells.length) {
-        say(
-          `WARNING: ${result.htmlFiles.appShells.length} HTML file(s) are an ` +
-            `application's shell with no code in them -- publish your build's ` +
-            `output, not its src/index.html -- see the build report`,
-        );
-      }
-      if (result.htmlFiles.unreferenced.length) {
-        const count = result.htmlFiles.unreferenced.reduce(
-          (n, group) => n + group.files.length,
-          0,
-        );
-        say(
-          `${count} file(s) beside a published HTML page were not published, ` +
-            `because nothing in its HTML names them -- if a script loads them, ` +
-            `add the folder to 'Publish folders whole' -- see the build report`,
-        );
-      }
-      if (result.htmlFiles.baseHrefs.length) {
-        say(
-          `WARNING: ${result.htmlFiles.baseHrefs.length} HTML file(s) set a base href ` +
-            `that will not find their own files -- see the build report`,
-        );
-      }
-      if (result.htmlFiles.localResourceUrls.length) {
-        say(
-          `WARNING: ${result.htmlFiles.localResourceUrls.length} HTML file(s) hold an ` +
-            `app:// URL, which contains the path of your vault -- see the build report`,
-        );
-      }
-      if (result.htmlFilesBlockedByFlag) {
-        say(
-          `${result.htmlFilesBlockedByFlag} HTML file(s) not published: a frontmatter ` +
-            `flag is required and an HTML file cannot carry one`,
-        );
-      }
-
-      // Every one of these means the built site differs from what Obsidian
-      // shows, which is the one promise this plugin exists to keep.
-      const privacyNotes = new Set(
-        result.privacyLeaks.map((leak) => leak.sourcePath),
-      );
-      if (privacyNotes.size) {
-        say(
-          `WARNING: ${privacyNotes.size} unpublished note(s) appear on published pages, see the build report`,
-        );
-      }
-
-      if (this.settings.site.failOnPrivacyLeak && privacyNotes.size) {
-        say(`ABORTED: refusing to publish with ${privacyNotes.size} unpublished note(s) exposed`);
-        await this.writePublishLog(log);
-        return;
-      }
-
-      // Always reported, whether or not it stops the publish. A shortened
-      // Bases view is the quietest way this can be wrong: the table looks
-      // perfectly well-formed and is simply missing rows. The page now says
-      // so itself, so this is the operator's copy of the same fact.
-      if (result.basesTruncated.length) {
-        say(
-          `${result.basesTruncated.length} bases view(s) published shortened, see the build report`,
-        );
-        for (const view of result.basesTruncated) say(`  shortened: ${view}`);
-      }
-
-      // Published as a note saying the view cannot be shown, which is honest
-      // on the page but easy to miss from here, so it is named here too.
-      if (result.basesUnhandled.length) {
-        say(
-          `${result.basesUnhandled.length} bases view(s) of an unsupported type published as a notice, see the build report`,
-        );
-        for (const view of result.basesUnhandled) say(`  unsupported: ${view}`);
-      }
-
-      if (this.settings.site.failOnTruncatedBase && result.basesTruncated.length) {
-        say(
-          `ABORTED: refusing to publish with ${result.basesTruncated.length} shortened bases view(s)`,
-        );
-        await this.writePublishLog(log);
-        return;
-      }
-
-      if (
-        result.invalidNesting > 0 ||
-        result.incompletePages > 0 ||
-        result.loadingPlaceholders > 0
-      ) {
-        say(
-          `ABORTED: ${result.invalidNesting} blocks would break on reparse, ${result.incompletePages} pages serialized incomplete, ${result.loadingPlaceholders} blocks still loading`,
-        );
-        for (const page of result.culprits.incomplete) say(`  incomplete: ${page}`);
-        for (const page of result.culprits.loadingPlaceholders) {
-          say(`  still loading: ${page}`);
-        }
-        for (const page of result.culprits.invalidNesting) {
-          say(`  would break on reparse: ${page}`);
-        }
-        await this.writePublishLog(log);
-        return;
-      }
-
-      // A link to an extra publish that has never been published leads
-      // nowhere until it is. The branch says which have been: each one's
-      // manifest is in its own folder.
-      const linked = result.elsewhere.filter((row) => row.linkedFrom > 0);
-      if (linked.length) {
-        const onBranch = await client.getTreeBlobs(github.branch);
-        for (const row of linked) {
-          const at = normalizeArea(row.at);
-          if (!onBranch.has(inArea(at, MANIFEST_PATH))) {
-            say(
-              `WARNING: ${row.linkedFrom} page(s) link to "${row.name}", which has ` +
-                `not been published yet -- publish it, or those links lead nowhere`,
-            );
-          }
-        }
-      }
-
-      await this.commitToSite(client, {
-        files: result.files,
-        area,
-        message: `Publish ${result.pages.length} pages from Obsidian`,
+      await this.announceSites(
+        client,
+        built.map((entry) => entry.site),
         say,
         log,
-        owner: MAIN_PUBLISH,
-        /*
-         * A site that was locked and is not any more still has a worker
-         * registered in every browser that unlocked it, and a browser keeps a
-         * worker whose script has gone. So the script is replaced with one
-         * that removes itself, and kept from then on: there is no telling
-         * when the last of those browsers will come back.
-         */
-        beforeDiff: (previous) => {
-          if (
-            !this.settings.publishPassword &&
-            previous.files[SERVICE_WORKER_PATH] &&
-            !result.files.some((file) => file.path === SERVICE_WORKER_PATH)
-          ) {
-            result.files.push({ path: SERVICE_WORKER_PATH, content: RETIRED_SERVICE_WORKER });
-          }
-        },
-      });
+      );
     } catch (e) {
       this.reportPublishFailure(e, log, say);
     }
 
     await this.writePublishLog(log);
+  }
+
+  /**
+   * One built site, before anything is committed: locked when the site has
+   * a password, kept to its own folder, reported, and checked. False when a
+   * check refuses it, which stops the whole publish, so no site goes out
+   * beside one that could not.
+   */
+  private async prepareSite(
+    site: SiteSpec,
+    result: BuildResult,
+    say: (line: string) => void,
+  ): Promise<boolean> {
+    say(`built ${result.pages.length} pages, ${result.files.length} files`);
+
+    /*
+     * Encrypting the site, when one was asked for.
+     *
+     * After the build and before the manifest, so that what is diffed,
+     * uploaded and recorded is what will actually be served. In place,
+     * because every count and every check below this point should be
+     * about the files going out rather than the ones that were built.
+     *
+     * Note what this is not: a login. See `encrypt.ts`.
+     */
+    // Already in the clear: settings are revealed once at load, like the
+    // two tokens beside it.
+    const password = this.settings.publishPassword;
+    if (password) {
+      const locked = await lockSite(
+        result.files,
+        password,
+        undefined,
+        this.settings.site.startTheme,
+      );
+      result.files.length = 0;
+      result.files.push(...locked.files);
+      say(
+        `locked ${locked.pages} pages and ${locked.assets} attachments behind a password`,
+      );
+    }
+
+    // A site in a folder leaves the root's files to the root. After the
+    // lock, which passes these through untouched.
+    if (site.at) {
+      say(`publishing into ${site.at}/ of the site`);
+      const dropped = dropRootOnlyFiles(result.files);
+      if (dropped.includes("CNAME")) {
+        say(
+          `custom domain not written: only a publish at the root of the site ` +
+            `sets it, and this one is in ${site.at}/`,
+        );
+      }
+    }
+
+    // Before anything else is checked. A publish sends a complete tree, so
+    // committing a build that selected nothing does not publish an empty
+    // site -- it replaces a live one with an empty site. The likeliest
+    // cause is a folder that does not exist, which is a typo away.
+    // A site of nothing but hand-written HTML pages is a real site, so
+    // the guard asks whether the build produced *any* page -- it exists to
+    // stop an empty tree replacing a live site, not to insist on notes.
+    if (result.selectedCount === 0 && result.htmlFiles.published === 0) {
+      say(
+        `ABORTED: no notes matched (${site.main ? this.describeScope() : `the folder "${site.folder}"`})`,
+      );
+      return false;
+    }
+
+    // Said here as well as in the build report: a note or an attachment
+    // that did not make it is exactly the thing someone needs to be told
+    // without going looking.
+    for (const skip of result.skipped) {
+      say(`SKIPPED ${skip.path}: ${skip.reason}`);
+    }
+
+    // Folders published whole, which is the setting most likely to put
+    // something on a live site that nobody looked at: the files were never
+    // referenced, so nobody has clicked them either. The count is the
+    // thing to read, and an entry that matched nothing is a warning
+    // because it means the application did not go out at all.
+    if (result.wholeFolders.length) {
+      say(
+        `published ${result.wholeFolderFiles} file(s) whole from ` +
+          `${result.wholeFolders.length} folder(s)`,
+      );
+      for (const tally of result.wholeFolders.filter((row) => !row.count)) {
+        say(
+          `WARNING: "${tally.entry}" is set to be published whole but holds ` +
+            `no files -- check the path, or build the app first`,
+        );
+      }
+      // The one that changes an address somebody may have shared.
+      for (const tally of result.wholeFolders.filter((row) => row.at === "" && row.count)) {
+        say(`"${tally.entry}" is the front page of this site`);
+      }
+    }
+
+    // What the author asked to be left out, and what it cost. A publish is
+    // the moment this matters: a folder excluded is a folder that was on
+    // the live site until now, and one that excluded nothing is a setting
+    // that is not protecting what its author thinks it is.
+    // Each added folder inside this one, which is a site of its own.
+    for (const row of result.elsewhere) {
+      say(
+        `left out ${row.folder} (${row.leftOut} file(s)): published as its own ` +
+          `site at ${row.at ? `${row.at}/` : "the root"}`,
+      );
+    }
+
+    if (result.excluded.length) {
+      const kept = result.excluded.reduce((n, row) => n + row.count, 0);
+      say(`excluded folders left out ${kept} file(s)`);
+      const missed = result.excluded.filter((row) => row.count === 0);
+      for (const row of missed) {
+        say(
+          `WARNING: nothing in this build matched the excluded path "${row.entry}" ` +
+            `-- check it against the vault`,
+        );
+      }
+    }
+
+    // Somebody else's code, which is not published and is worth one line
+    // when it is there. A prototype in the vault brings its dependencies
+    // with it, and a build that quietly rendered every package's README
+    // was the slowest thing this plugin did.
+    if (result.dependencies.files) {
+      say(
+        `skipped ${result.dependencies.files} file(s) in ` +
+          `${result.dependencies.folders.length} dependency folder(s): ` +
+          result.dependencies.folders.slice(0, 3).join(", ") +
+          (result.dependencies.folders.length > 3 ? ", ..." : ""),
+      );
+    }
+
+    // Said for the same reason as the skips: a page that went out
+    // untouched is a page none of the checks below apply to.
+    if (result.htmlFiles.published) {
+      say(
+        `published ${result.htmlFiles.published} HTML file(s) as-is` +
+          (result.htmlFiles.companions
+            ? `, with ${result.htmlFiles.companions} referenced file(s)`
+            : ""),
+      );
+      // Where they went, and that the file tree is not where to look for
+      // them. Without this the next step is hunting the tree for a page
+      // that published perfectly well.
+      for (const page of result.htmlFiles.publishedPages) say(`  ${page}`);
+      say("  these are in the site's file tree; everything else is notes only");
+    }
+    if (result.htmlFilesNotEnabled) {
+      say(
+        `${result.htmlFilesNotEnabled} HTML file(s) in scope were not published: ` +
+          "turn on 'Publish HTML files as-is' in settings",
+      );
+    }
+    if (result.htmlFiles.appShells.length) {
+      say(
+        `WARNING: ${result.htmlFiles.appShells.length} HTML file(s) are an ` +
+          `application's shell with no code in them -- publish your build's ` +
+          `output, not its src/index.html -- see the build report`,
+      );
+    }
+    if (result.htmlFiles.unreferenced.length) {
+      const count = result.htmlFiles.unreferenced.reduce(
+        (n, group) => n + group.files.length,
+        0,
+      );
+      say(
+        `${count} file(s) beside a published HTML page were not published, ` +
+          `because nothing in its HTML names them -- if a script loads them, ` +
+          `add the folder to 'Publish folders whole' -- see the build report`,
+      );
+    }
+    if (result.htmlFiles.baseHrefs.length) {
+      say(
+        `WARNING: ${result.htmlFiles.baseHrefs.length} HTML file(s) set a base href ` +
+          `that will not find their own files -- see the build report`,
+      );
+    }
+    if (result.htmlFiles.localResourceUrls.length) {
+      say(
+        `WARNING: ${result.htmlFiles.localResourceUrls.length} HTML file(s) hold an ` +
+          `app:// URL, which contains the path of your vault -- see the build report`,
+      );
+    }
+    if (result.htmlFilesBlockedByFlag) {
+      say(
+        `${result.htmlFilesBlockedByFlag} HTML file(s) not published: a frontmatter ` +
+          `flag is required and an HTML file cannot carry one`,
+      );
+    }
+
+    // Every one of these means the built site differs from what Obsidian
+    // shows, which is the one promise this plugin exists to keep.
+    const privacyNotes = new Set(
+      result.privacyLeaks.map((leak) => leak.sourcePath),
+    );
+    if (privacyNotes.size) {
+      say(
+        `WARNING: ${privacyNotes.size} unpublished note(s) appear on published pages, see the build report`,
+      );
+    }
+
+    if (this.settings.site.failOnPrivacyLeak && privacyNotes.size) {
+      say(`ABORTED: refusing to publish with ${privacyNotes.size} unpublished note(s) exposed`);
+      return false;
+    }
+
+    // Always reported, whether or not it stops the publish. A shortened
+    // Bases view is the quietest way this can be wrong: the table looks
+    // perfectly well-formed and is simply missing rows. The page now says
+    // so itself, so this is the operator's copy of the same fact.
+    if (result.basesTruncated.length) {
+      say(
+        `${result.basesTruncated.length} bases view(s) published shortened, see the build report`,
+      );
+      for (const view of result.basesTruncated) say(`  shortened: ${view}`);
+    }
+
+    // Published as a note saying the view cannot be shown, which is honest
+    // on the page but easy to miss from here, so it is named here too.
+    if (result.basesUnhandled.length) {
+      say(
+        `${result.basesUnhandled.length} bases view(s) of an unsupported type published as a notice, see the build report`,
+      );
+      for (const view of result.basesUnhandled) say(`  unsupported: ${view}`);
+    }
+
+    if (this.settings.site.failOnTruncatedBase && result.basesTruncated.length) {
+      say(
+        `ABORTED: refusing to publish with ${result.basesTruncated.length} shortened bases view(s)`,
+      );
+      return false;
+    }
+
+    if (
+      result.invalidNesting > 0 ||
+      result.incompletePages > 0 ||
+      result.loadingPlaceholders > 0
+    ) {
+      say(
+        `ABORTED: ${result.invalidNesting} blocks would break on reparse, ${result.incompletePages} pages serialized incomplete, ${result.loadingPlaceholders} blocks still loading`,
+      );
+      for (const page of result.culprits.incomplete) say(`  incomplete: ${page}`);
+      for (const page of result.culprits.loadingPlaceholders) {
+        say(`  still loading: ${page}`);
+      }
+      for (const page of result.culprits.invalidNesting) {
+        say(`  would break on reparse: ${page}`);
+      }
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * What goes before a published page's URL in its comment key: nothing for
+   * the main site, whose keys are what they always were, and an added
+   * folder's site path for it. One at the root is "/", so that it is still
+   * not the main site's.
+   */
+  private commentKeyPrefix(site: SiteSpec): string | undefined {
+    if (site.main) return undefined;
+    return site.at ? `${site.at}/` : "/";
   }
 
   /**
@@ -2728,126 +2873,6 @@ export default class VaultPublisherPlugin extends Plugin {
       say(`WARNING: only ${remaining} GitHub API requests left this hour`);
     }
     return repo;
-  }
-
-  /**
-   * Publishes one extra publish: its vault folder, as it is, into its own
-   * folder of the site. Nothing else on the site is touched, and the main
-   * site is not built. See `extraPublish.ts`.
-   *
-   * Looked up by command id at the moment it runs rather than captured when
-   * the command was registered, so a row edited since publishes as it is
-   * now.
-   */
-  async publishExtra(id: string): Promise<void> {
-    const rows = this.settings.extraPublishes;
-    const row = rows.find((candidate) => commandIdFor(candidate) === id);
-    if (!row) {
-      new Notice("Vault Publisher: that extra publish is no longer in settings.");
-      return;
-    }
-    const label = row.name || "this extra publish";
-    const problems = problemsWith(row, rows, this.settings.github.siteFolder);
-    if (problems.length) {
-      new Notice(`Vault Publisher: ${label}: ${problems.join(" ")}`, 10000);
-      return;
-    }
-    const client = this.publishClient();
-    if (!client) return;
-    const area = normalizeArea(row.at);
-
-    const log: string[] = [];
-    const say = (line: string) => {
-      log.push(line);
-      this.progress?.(line);
-      new Notice(`Vault Publisher: ${line}`, 3000);
-    };
-
-    try {
-      say(`extra publish "${row.name}": ${row.folder} to ${area ? `${area}/` : "the root"} of the site`);
-      await this.openRepo(client, say);
-
-      // Said every time, not once: the main site's password is the setting
-      // most likely to make someone believe this folder is private too.
-      if (this.settings.publishPassword) {
-        say(
-          "WARNING: not locked. The main site's password does not apply to " +
-            "extra publishes: anyone with the address can open this folder",
-        );
-      }
-
-      const plan = planExtraFiles(
-        this.app.vault.getFiles().map((file) => ({ path: file.path, size: file.stat?.size ?? 0 })),
-        row,
-        {
-          excluded: parseExcludeFolders(this.settings.site.excludeFolders),
-          outputFolders: [OUTPUT_FOLDER, PREVIEW_FOLDER],
-        },
-      );
-      for (const skip of plan.skipped) say(`SKIPPED ${skip.path}: ${skip.reason}`);
-
-      const entry = { folder: row.folder, at: "" };
-      const sources = [
-        ...plan.pages.map((path) => ({ sourcePath: path, url: wholeFolderUrl(path, entry, "") })),
-        ...plan.carry,
-      ];
-      const adapter = this.app.vault.adapter;
-      const files: PublishFile[] = [];
-      for (const source of sources) {
-        const content = await adapter.readBinary(source.sourcePath);
-        files.push({ path: source.url, content });
-        // The fault that leaves no evidence: the page publishes, every file
-        // travels, and the browser looks for all of them at the server root.
-        if (isHtmlFilePath(source.sourcePath)) {
-          const hazard = baseHrefHazard(baseHref(new TextDecoder().decode(content)));
-          if (hazard) say(`WARNING: ${source.url}: ${hazard}`);
-        }
-      }
-
-      // The same guard the main publish has, for the same reason: the commit
-      // makes this folder exactly what was sent, so sending nothing would
-      // empty it. A folder not built yet looks exactly like this.
-      if (!files.length) {
-        say(`ABORTED: ${row.folder} holds nothing to publish -- check the path, or build it first`);
-        await this.writePublishLog(log);
-        return;
-      }
-      if (!plan.tallies[0]?.hasIndex) {
-        say(
-          `WARNING: ${row.folder} has no index.html at its top, so its address ` +
-            "shows nothing -- point it at the folder the page is in",
-        );
-      }
-      say(`sending ${files.length} file(s) from ${row.folder}`);
-
-      // At the root this publish owns the root, so it writes what a site at
-      // the root needs; in a folder it leaves those to the root.
-      if (area) dropRootOnlyFiles(files);
-      else if (!files.some((file) => file.path === ".nojekyll")) {
-        files.push({ path: ".nojekyll", content: "" });
-      }
-
-      await this.commitToSite(client, {
-        files,
-        area,
-        message: `Publish ${row.name} from Obsidian`,
-        say,
-        log,
-        owner: id,
-        protectMainSite: true,
-      });
-    } catch (e) {
-      this.reportPublishFailure(e, log, say);
-    }
-    await this.writePublishLog(log);
-  }
-
-  /** The extra publishes settings would let run, as the build should see them. */
-  private publishableExtras(): ExtraPublish[] {
-    const rows = this.settings.extraPublishes;
-    return rows.filter(
-      (row) => problemsWith(row, rows, this.settings.github.siteFolder).length === 0,
-    );
   }
 
   /** The main site's folder, or the root when the setting cannot be read. */
@@ -2905,35 +2930,6 @@ export default class VaultPublisherPlugin extends Plugin {
   }
 
   /**
-   * One command per extra publish, so each can have its own hotkey.
-   *
-   * Re-run whenever settings are saved. Obsidian has no public way to take a
-   * command away, so the internal one is used when it is there; when it is
-   * not, a removed row's command stays until the next reload and says it is
-   * gone if it is run.
-   */
-  private extraCommandIds = new Set<string>();
-
-  registerExtraCommands(): void {
-    const commands = prop(this.app, "commands");
-    for (const id of this.extraCommandIds) {
-      callMethod(commands, "removeCommand", `${this.manifest.id}:${id}`);
-    }
-    this.extraCommandIds.clear();
-    for (const row of this.settings.extraPublishes) {
-      if (!row.name) continue;
-      const id = commandIdFor(row);
-      if (this.extraCommandIds.has(id)) continue;
-      this.extraCommandIds.add(id);
-      this.addCommand({
-        id,
-        name: `Publish ${row.name} (extra publish)`,
-        callback: () => void this.publishExtra(id),
-      });
-    }
-  }
-
-  /**
    * The part of a publish that is the same for every kind: compare what is
    * going out against what this publish sent last time, commit it into its
    * own folder of the site, and say what that came to.
@@ -2951,14 +2947,16 @@ export default class VaultPublisherPlugin extends Plugin {
       log: string[];
       /**
        * Which publish this is, written into its manifest: `MAIN_PUBLISH` or
-       * an extra publish's command id. How a folder another publish left
+       * an added folder's owner id. How a folder another publish left
        * behind, or one this publish used to be in, is told apart.
        */
       owner: string;
+      /** Whether a manifest's owner is this publish, a past name of it included. */
+      isOwn: (holder: string | undefined) => boolean;
       /** Runs once the last manifest is read, before anything is compared. */
       beforeDiff?: (previous: Manifest) => void;
       /**
-       * For an extra publish: refuse to take over files that are the main
+       * For an added folder: refuse to take over files that are the main
        * site's own stylesheets, scripts and fonts, whatever the answer would
        * be. Replacing those breaks the main site at once.
        */
@@ -2987,7 +2985,7 @@ export default class VaultPublisherPlugin extends Plugin {
     // that publish's until someone says otherwise -- including the hashes,
     // which only describe what it sent.
     const holder = manifestOwner(previousRaw);
-    const ownedByAnother = holder !== undefined && holder !== options.owner;
+    const ownedByAnother = holder !== undefined && !options.isOwn(holder);
     options.beforeDiff?.(previous);
 
     const diff = diffAgainstManifest(built, previous, existingBlobs);
@@ -3102,16 +3100,31 @@ export default class VaultPublisherPlugin extends Plugin {
       say,
     });
 
-    const pages = await this.servePages(client, github.branch, say);
-    // The address of what this publish sent, so the folder for one in a
-    // folder: Pages' own address is the root, which is someone else's.
-    const siteUrl = pages?.html_url
-      ? `${pages.html_url.replace(/\/*$/, "/")}${area ? `${area}/` : ""}`
-      : "(see repo settings)";
-    if (pages) {
-      say(`pages: ${pages.html_url ? siteUrl : pages.url} (${pages.status ?? "building"})`);
+  }
+
+  /**
+   * Pages, once every site is committed, and the address of each site.
+   *
+   * Each address is Pages' own plus the site's folder: Pages' address is
+   * the root of the branch, which is the main site's only when the main
+   * site is at the root.
+   */
+  private async announceSites(
+    client: GitHubClient,
+    sites: SiteSpec[],
+    say: (line: string) => void,
+    log: string[],
+  ): Promise<void> {
+    const pages = await this.servePages(client, this.settings.github.branch, say);
+    const status = pages?.status ?? "building";
+    for (const site of sites) {
+      const siteUrl = pages?.html_url
+        ? `${pages.html_url.replace(/\/*$/, "/")}${site.at ? `${site.at}/` : ""}`
+        : "(see repo settings)";
+      const label = sites.length > 1 ? `${this.siteLabel(site)}: ` : "";
+      if (pages) say(`pages: ${label}${pages.html_url ? siteUrl : pages.url} (${status})`);
+      log.push(`\nSite URL: ${label}${siteUrl}`);
     }
-    log.push(`\nSite URL: ${siteUrl}`);
   }
 
   /**
@@ -3131,8 +3144,10 @@ export default class VaultPublisherPlugin extends Plugin {
   /** A publish as a person would name it, from what its manifest says. */
   private publishName(owner: string): string {
     if (owner === MAIN_PUBLISH) return "the main site";
-    const row = this.settings.extraPublishes.find((r) => commandIdFor(r) === owner);
-    return row ? `"${row.name}"` : `an extra publish no longer in settings (${owner})`;
+    const row = this.settings.extraPublishes.find((r) => ownerIdFor(r) === owner);
+    if (row) return `the added folder ${row.folder}`;
+    if (owner.startsWith("publish-extra-")) return "an extra publish from version 0.4.0";
+    return "an added folder no longer in settings";
   }
 
   /**
@@ -3220,12 +3235,30 @@ export default class VaultPublisherPlugin extends Plugin {
     );
   }
 
-  private async writeBuildReport(result: BuildResult): Promise<void> {
+  /**
+   * The build report, for every site one build or publish made: the main
+   * site, then each added folder under its own heading.
+   */
+  private async writeBuildReport(
+    reports: Array<{ label: string; result: BuildResult }>,
+  ): Promise<void> {
     const adapter = this.app.vault.adapter;
     if (!(await adapter.exists(OUTPUT_FOLDER))) await adapter.mkdir(OUTPUT_FOLDER);
+    const lines: string[] = ["# Build report", "", `Run: ${new Date().toISOString()}`];
+    for (const { label, result } of reports) {
+      const own = this.reportLines(result);
+      if (reports.length === 1) {
+        lines.push(...own);
+        continue;
+      }
+      lines.push("", `## ${label}`, "");
+      lines.push(...own.map((line) => (line.startsWith("## ") ? `#${line}` : line)));
+    }
+    await adapter.write(normalizePath(`${OUTPUT_FOLDER}/build-report.md`), lines.join("\n"));
+  }
 
-    const lines: string[] = ["# Build report", ""];
-    lines.push(`Run: ${new Date().toISOString()}`);
+  private reportLines(result: BuildResult): string[] {
+    const lines: string[] = [];
     lines.push(`Pages: ${result.pages.length}, files: ${result.files.length}`);
     lines.push(`Total: ${Math.round(result.totalMs)}ms`);
     lines.push(`Blocks that would break on reparse: ${result.invalidNesting}`);
@@ -3249,21 +3282,14 @@ export default class VaultPublisherPlugin extends Plugin {
           ? `, ${result.assetsUnresolved.length} unresolved`
           : ""),
     );
-    // Said in a preview's report as well as a publish's: the preview is the
-    // main site alone, so a link into an extra publish is right and still
-    // leads nowhere here, and this is where somebody looks to find out why.
+    // An added folder inside this one is its own site, so its files are not
+    // in this one's counts. Said so a smaller site is not a surprise.
     if (result.elsewhere.length) {
-      lines.push("Published separately, as extra publishes (left out of this site):");
+      lines.push("Added folders inside this one, published as sites of their own:");
       for (const row of result.elsewhere) {
-        const at = row.at.replace(/^\/+|\/+$/g, "");
         lines.push(
-          `- \`${row.folder}\` as "${row.name}", at ${at ? `${at}/` : "the root"}: ` +
-            `${row.leftOut} file(s) left out` +
-            (row.linkedFrom
-              ? `, linked from ${row.linkedFrom} page(s). In a preview those links ` +
-                "point where it will be on the site, which the preview does not hold"
-              : "") +
-            (row.alsoWhole ? '. Also named in "Publish folders whole", which it overrides' : ""),
+          `- \`${row.folder}\`, at ${row.at ? `${row.at}/` : "the root"}: ` +
+            `${row.leftOut} file(s) left out of this site`,
         );
       }
     }
@@ -3615,8 +3641,7 @@ export default class VaultPublisherPlugin extends Plugin {
       lines.push("", "## Skipped", "");
       for (const s of result.skipped) lines.push(`- ${s.path}: ${s.reason}`);
     }
-
-    await adapter.write(normalizePath(`${OUTPUT_FOLDER}/build-report.md`), lines.join("\n"));
+    return lines;
   }
 
   // -- render timings ------------------------------------------------------

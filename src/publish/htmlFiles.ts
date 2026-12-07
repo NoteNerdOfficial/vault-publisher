@@ -609,7 +609,7 @@ export function selectHtmlFiles(
       // The author's own list. A folder kept out of the site is kept out
       // whatever is in it: a page published as-is is as public as a note.
       if (isExcluded(file.path, leftOut)) return false;
-      // An extra publish's folder goes out on its own, never with the site.
+      // An added folder inside this one is a site of its own.
       if (ownerOf(file.path, config.publishedElsewhere ?? [])) return false;
       if (isBuildOutput(file.path, excluded, config.folder)) return false;
       // `.obsidian/plugins/**` alone holds a great deal of HTML that is

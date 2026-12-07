@@ -322,10 +322,10 @@ export interface WholeFolderContext {
    */
   reserved?: (url: string) => string | null;
   /**
-   * Whether a path belongs to an extra publish, which sends it on its own.
+   * Whether a path belongs to an added folder, a site of its own.
    *
-   * Left out without a line per file: the build reports it once per extra
-   * publish, and a folder of a few hundred files saying so a few hundred
+   * Left out without a line per file: the build reports it once per added
+   * folder, and a folder of a few hundred files saying so a few hundred
    * times would bury everything else in the log.
    */
   ownedElsewhere?: (path: string) => boolean;

@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
-  commandIdFor,
-  ownerOf,
+  isOwnManifest,
+  nestedSites,
+  ownerIdFor,
   parseExtraPublishes,
-  planExtraFiles,
   problemsWith,
-  urlFromMainSite,
+  shortHash,
+  sitesToPublish,
+  urlBetweenSites,
   type ExtraPublish,
 } from "./extraPublish";
 
-const row = (name: string, folder: string, at: string): ExtraPublish => ({ name, folder, at });
+const row = (folder: string, at: string): ExtraPublish => ({ folder, at });
+const MAIN = { folder: "notes", siteFolder: "" };
 
 describe("parseExtraPublishes", () => {
-  it("reads rows and tidies their paths", () => {
+  it("reads rows, tidies their paths, and drops 0.4.0's name", () => {
     expect(
-      parseExtraPublishes([{ name: " Checkout ", folder: "/proto/dist/", at: " checkout " }]),
-    ).toEqual([row("Checkout", "proto/dist", "checkout")]);
+      parseExtraPublishes([{ name: "Checkout", folder: "/proto/dist/", at: " checkout " }]),
+    ).toEqual([row("proto/dist", "checkout")]);
   });
 
   it("reads anything else as nothing", () => {
@@ -25,134 +28,138 @@ describe("parseExtraPublishes", () => {
   });
 });
 
-describe("commandIdFor", () => {
-  it("is a slug of the name", () => {
-    expect(commandIdFor(row("Checkout v2!", "f", "a"))).toBe("publish-extra-checkout-v2");
-    expect(commandIdFor(row("", "f", "a"))).toBe("publish-extra-unnamed");
+describe("ownerIdFor", () => {
+  it("is the same for one folder whatever its case or slashes", () => {
+    expect(ownerIdFor(row("Design/Deck/", "a"))).toBe(ownerIdFor(row("design/deck", "b")));
+  });
+
+  it("does not put the vault folder's name on the branch", () => {
+    const id = ownerIdFor(row("private/clients/acme", "x"));
+    expect(id).not.toContain("acme");
+    expect(id).toMatch(/^folder:[0-9a-f]{16}$/);
+  });
+
+  it("tells folders apart", () => {
+    expect(shortHash("a/b")).not.toBe(shortHash("a/c"));
+  });
+});
+
+describe("isOwnManifest", () => {
+  const deck = row("design/deck", "deck");
+
+  it("knows its own id", () => {
+    expect(isOwnManifest(ownerIdFor(deck), deck, "deck")).toBe(true);
+  });
+
+  it("takes a 0.4.0 manifest in its own folder as its own", () => {
+    expect(isOwnManifest("publish-extra-deck", deck, "deck")).toBe(true);
+    expect(isOwnManifest("publish-extra-deck", deck, "other")).toBe(false);
+  });
+
+  it("does not take the main site's, or another folder's", () => {
+    expect(isOwnManifest("main", deck, "deck")).toBe(false);
+    expect(isOwnManifest(ownerIdFor(row("x", "deck")), deck, "deck")).toBe(false);
+    expect(isOwnManifest(undefined, deck, "deck")).toBe(false);
   });
 });
 
 describe("problemsWith", () => {
-  it("accepts a complete row beside a root main site", () => {
-    const r = row("Checkout", "proto/dist", "checkout");
-    expect(problemsWith(r, [r], "")).toEqual([]);
+  it("accepts a complete row", () => {
+    const r = row("design/deck", "deck");
+    expect(problemsWith(r, [r], MAIN)).toEqual([]);
   });
 
-  it("asks for a name and a folder", () => {
-    const r = row("", "", "x");
-    expect(problemsWith(r, [r], "")).toHaveLength(2);
+  it("asks for a folder", () => {
+    const r = row("", "x");
+    expect(problemsWith(r, [r], MAIN)[0]).toContain("Choose a vault folder");
   });
 
-  it("refuses the main site's own folder, root or not", () => {
-    const atRoot = row("A", "f", "");
-    expect(problemsWith(atRoot, [atRoot], "")[0]).toContain("root already");
-    const atNotes = row("A", "f", "/notes/");
-    expect(problemsWith(atNotes, [atNotes], "notes")[0]).toContain("notes/ already");
+  it("refuses the main site's own site path, root or not", () => {
+    const atRoot = row("f", "");
+    expect(problemsWith(atRoot, [atRoot], MAIN)[0]).toContain("root already");
+    const atNotes = row("f", "/site/");
+    expect(problemsWith(atNotes, [atNotes], { folder: "notes", siteFolder: "site" })[0]).toContain(
+      "site/ already",
+    );
   });
 
   it("allows the root while the main site is in a folder", () => {
-    const r = row("A", "f", "");
-    expect(problemsWith(r, [r], "notes")).toEqual([]);
+    const r = row("f", "");
+    expect(problemsWith(r, [r], { folder: "notes", siteFolder: "site" })).toEqual([]);
   });
 
-  it("allows nesting inside another publish's folder", () => {
-    const a = row("A", "f", "proto");
-    const b = row("B", "g", "proto/v2");
-    expect(problemsWith(b, [a, b], "")).toEqual([]);
+  it("refuses the main site's own vault folder", () => {
+    const r = row("Notes/", "x");
+    expect(problemsWith(r, [r], MAIN)[0]).toContain("main site's folder");
   });
 
-  it("refuses two rows at one site folder, or with one name", () => {
-    const a = row("Same", "f", "x");
-    const b = row("same", "g", "/x/");
-    expect(problemsWith(b, [a, b], "")).toHaveLength(2);
+  it("allows a folder inside the main one, and folders inside each other", () => {
+    const inner = row("notes/deck", "deck");
+    const innermost = row("notes/deck/v2", "v2");
+    expect(problemsWith(inner, [inner, innermost], MAIN)).toEqual([]);
+    expect(problemsWith(innermost, [inner, innermost], MAIN)).toEqual([]);
   });
 
-  it("refuses two rows sending the same or nested vault folders", () => {
-    const a = row("A", "proto/dist", "a");
-    const same = row("B", "Proto/Dist", "b");
-    const inner = row("C", "proto/dist/sub", "c");
-    expect(problemsWith(same, [a, same], "")[0]).toContain("overlaps");
-    expect(problemsWith(inner, [a, inner], "")[0]).toContain("overlaps");
-    const apart = row("D", "proto/other", "d");
-    expect(problemsWith(apart, [a, apart], "")).toEqual([]);
+  it("refuses one folder twice, and two folders at one site path", () => {
+    const a = row("proto", "a");
+    const twice = row("Proto", "b");
+    expect(problemsWith(twice, [a, twice], MAIN)[0]).toContain("added twice");
+    const b = row("other", "/a/");
+    expect(problemsWith(b, [a, b], MAIN)[0]).toContain("goes to a/ too");
   });
 
-  it("refuses a site folder that climbs out", () => {
-    const r = row("A", "f", "../x");
-    expect(problemsWith(r, [r], "")[0]).toContain("not a folder path");
+  it("refuses a site path that climbs out", () => {
+    const r = row("f", "../x");
+    expect(problemsWith(r, [r], MAIN)[0]).toContain("not a folder path");
   });
 });
 
-describe("planExtraFiles", () => {
-  const vault = [
-    { path: "proto/dist/index.html", size: 10 },
-    { path: "proto/dist/assets/site.css", size: 10 },
-    { path: "proto/dist/assets/index-abc.js", size: 10 },
-    { path: "proto/dist/notes.md", size: 10 },
-    { path: "proto/dist/.env", size: 10 },
-    { path: "proto/dist/private/key.txt", size: 10 },
-    { path: "proto/dist/.vault-publisher-manifest.json", size: 10 },
-    { path: "elsewhere/index.html", size: 10 },
-  ];
+describe("sitesToPublish", () => {
+  const rows = [row("design/deck", "deck"), row("", "broken")];
 
-  const plan = planExtraFiles(vault, row("P", "proto/dist", "proto"), {
-    excluded: ["proto/dist/private"],
+  it("is the main site alone for the whole vault, whatever rows are saved", () => {
+    const sites = sitesToPublish({ scope: "", siteFolder: "", rows, mainOwner: "main" });
+    expect(sites).toEqual([{ folder: "", at: "", owner: "main", main: true }]);
   });
 
-  it("sends the folder from its top, pages and files alike", () => {
-    expect(plan.pages).toEqual(["proto/dist/index.html"]);
-    expect(plan.carry.map((f) => f.url).sort()).toEqual(["assets/index-abc.js", "assets/site.css"]);
-  });
-
-  it("does not hold the main build's own paths against it", () => {
-    expect(plan.carry.some((f) => f.url === "assets/site.css")).toBe(true);
-  });
-
-  it("keeps the whole-folder refusals, and its own manifest's name", () => {
-    const skipped = plan.skipped.map((s) => s.path).sort();
-    expect(skipped).toEqual([
-      "proto/dist/.env",
-      "proto/dist/.vault-publisher-manifest.json",
-      "proto/dist/notes.md",
-      "proto/dist/private/key.txt",
+  it("adds each row that can be published to a one-folder scope", () => {
+    const sites = sitesToPublish({ scope: "design", siteFolder: "", rows, mainOwner: "main" });
+    expect(sites.map((s) => [s.folder, s.at, s.main])).toEqual([
+      ["design", "", true],
+      ["design/deck", "deck", false],
     ]);
-  });
-
-  it("says whether the folder has a front page", () => {
-    expect(plan.tallies[0]).toMatchObject({ count: 3, hasIndex: true });
+    expect(sites[1].owner).toBe(ownerIdFor(rows[0]));
   });
 });
 
-describe("ownerOf", () => {
-  const rows = [row("A", "proto/dist", "a"), row("B", "Other", "b")];
+describe("nestedSites", () => {
+  const main = { folder: "design" };
+  const deck = { folder: "design/deck" };
+  const v2 = { folder: "design/deck/v2" };
+  const apart = { folder: "elsewhere" };
+  const all = [main, deck, v2, apart];
 
-  it("finds the row whose folder holds the path, whatever the case", () => {
-    expect(ownerOf("proto/dist/index.html", rows)?.name).toBe("A");
-    expect(ownerOf("other/x.png", rows)?.name).toBe("B");
+  it("is every other site inside this one", () => {
+    expect(nestedSites(main, all)).toEqual([deck, v2]);
+    expect(nestedSites(deck, all)).toEqual([v2]);
   });
 
-  it("does not match a sibling that only shares a prefix", () => {
-    expect(ownerOf("proto/dist2/index.html", rows)).toBeNull();
-    expect(ownerOf("proto/index.html", rows)).toBeNull();
+  it("never the site holding this one, so a nested site keeps its notes", () => {
+    expect(nestedSites(v2, all)).toEqual([]);
+    expect(nestedSites(apart, all)).toEqual([]);
   });
 });
 
-describe("urlFromMainSite", () => {
-  const r = row("A", "proto/dist", "checkout");
-
-  it("goes straight down from a main site at the root", () => {
-    expect(urlFromMainSite(r, "proto/dist/index.html", "")).toBe("checkout/index.html");
+describe("urlBetweenSites", () => {
+  it("goes straight down from a site at the root", () => {
+    expect(urlBetweenSites("", "deck", "index.html")).toBe("deck/index.html");
   });
 
-  it("goes up out of the main site's folder first", () => {
-    expect(urlFromMainSite(r, "proto/dist/a/b.html", "docs/notes")).toBe(
-      "../../checkout/a/b.html",
-    );
+  it("goes up out of the linking site's folder first", () => {
+    expect(urlBetweenSites("docs/notes", "deck", "a/b.html")).toBe("../../deck/a/b.html");
   });
 
-  it("reaches an extra publish at the root", () => {
-    expect(urlFromMainSite(row("A", "proto/dist", ""), "proto/dist/index.html", "notes")).toBe(
-      "../index.html",
-    );
+  it("reaches a site at the root", () => {
+    expect(urlBetweenSites("deck", "", "index.html")).toBe("../index.html");
   });
 });

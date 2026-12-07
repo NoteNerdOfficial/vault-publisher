@@ -37,8 +37,8 @@ export interface Manifest {
   /** Published path to a hash of the bytes last published there. */
   files: Record<string, string>;
   /**
-   * Which publish wrote it: `MAIN_PUBLISH`, or an extra publish's command
-   * id. Absent from a manifest written before publishes were told apart,
+   * Which publish wrote it: `MAIN_PUBLISH`, or an added folder's owner id
+   * (`ownerIdFor`; 0.4.0 wrote `publish-extra-<name>`). Absent from a manifest written before publishes were told apart,
    * which only the main site wrote.
    */
   publish?: string;

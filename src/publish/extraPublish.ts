@@ -1,45 +1,51 @@
 /**
- * Extra publishes: one vault folder, sent as it is, to one folder of the site.
+ * Added folders: more of the vault, each published as a site of its own in
+ * its own folder of the same Pages site.
  *
- * The main publish is the rendered vault. An extra publish is the other
- * thing people put on the same site -- a prototype, a built app, a slide
- * deck -- and the point of it is that it goes out on its own: updating the
- * prototype's link does not rebuild the vault, and publishing the vault does
- * not touch the prototype. The branch keeps the two apart through the
- * manifest each one writes into its own folder (see `github/treePlan.ts`).
+ * Only when the scope is one folder. A site that publishes the whole vault
+ * has nothing left to add, so the rows are kept in settings and ignored
+ * until the scope is a folder again.
  *
- * **It renders nothing.** Every file in the folder is sent byte for byte,
- * through the same rules as "Publish folders whole", because that setting
- * already answered what may leave a vault without being referenced:
- * excluded folders still win, hidden paths and installed dependencies are
- * still skipped, the size ceiling still applies, and `.md`, `.canvas` and
- * `.base` are never sent as source. Reusing it is also why this is a list
- * of folders rather than a list of whole profiles: there is no second copy
- * of the theme, the scope, the password and the comment settings to keep
- * in step.
+ * **Each one is built exactly like the main site**: its notes rendered, its
+ * own search, file tree and front page, and the prototypes inside it as
+ * they are, through the same settings -- theme, password, comments and the
+ * rest. One set of settings, so there is no second copy to keep in step.
+ * Only the vault folder and where it lands differ.
  *
- * **It is not locked.** A password on the main site encrypts the main site.
- * An extra publish goes out in the clear, and both the settings and the
- * publish say so.
+ * **One publish sends them all.** The branch keeps them apart through the
+ * manifest each one writes into its own folder (see `github/treePlan.ts`),
+ * so each site's commit replaces its own folder and nothing else.
+ *
+ * **Nesting is allowed.** An added folder may sit inside the main folder,
+ * or the other way round: a note belongs to the site whose vault folder is
+ * the deepest one holding it, and every other site leaves it out and links
+ * to it where that site published it.
  */
 
-import { MANIFEST_PATH } from "./incremental";
-import { ownerOf } from "./ownedElsewhere";
-
-export { ownerOf };
 import { normalizeArea } from "../github/treePlan";
-import { planWholeFolders, tidyPath, type WholeFolderPlan } from "./wholeFolders";
-import { DEFAULT_OUTPUT_FOLDERS } from "./outputFolders";
-import { DEFAULT_MAX_ASSET_BYTES, assetSkipReason } from "./assets";
+import { tidyPath } from "./wholeFolders";
 
-/** One extra publish, as stored. */
+/** One added folder, as stored. */
 export interface ExtraPublish {
-  /** What the command and the log call it. */
-  name: string;
-  /** Vault path of the folder sent. */
+  /** Vault path of the folder published. */
   folder: string;
   /** Folder of the site it lands in; `""` is the root. */
   at: string;
+}
+
+/**
+ * One site of a publish, the main one or an added folder: what of the vault
+ * it builds and where on the branch it goes.
+ */
+export interface SiteSpec {
+  /** Vault folder; the main site's is the scope. */
+  folder: string;
+  /** Folder of the branch, normalized; `""` is the root. */
+  at: string;
+  /** Written into its manifest, so its folder is known to be its own. */
+  owner: string;
+  /** Whether this is the main site, which alone has a named home note. */
+  main: boolean;
 }
 
 /** The stored setting, read into rows. Anything unreadable becomes nothing. */
@@ -50,7 +56,6 @@ export function parseExtraPublishes(value: unknown): ExtraPublish[] {
     if (!raw || typeof raw !== "object") continue;
     const row = raw as Record<string, unknown>;
     rows.push({
-      name: typeof row.name === "string" ? row.name.trim() : "",
       folder: typeof row.folder === "string" ? tidyPath(row.folder) : "",
       at: typeof row.at === "string" ? row.at.trim() : "",
     });
@@ -59,37 +64,70 @@ export function parseExtraPublishes(value: unknown): ExtraPublish[] {
 }
 
 /**
- * The id a row's command is registered under.
+ * The owner an added folder writes into its manifest.
  *
- * From the name, so a hotkey bound to it survives the list being reordered.
- * Renaming a row is a new command, which is what renaming means.
+ * From its vault folder, which is what the row is: a change of site path is
+ * the same site moving, and is offered the removal of its old copy. Hashed,
+ * so the vault folder's name is not written onto the branch.
  */
-export function commandIdFor(row: ExtraPublish): string {
-  const slug = row.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return `publish-extra-${slug || "unnamed"}`;
+export function ownerIdFor(row: Pick<ExtraPublish, "folder">): string {
+  return `folder:${shortHash(tidyPath(row.folder).toLowerCase())}`;
+}
+
+/**
+ * Sixteen hex digits standing for a vault path. The manifest is on the
+ * branch, which is often public, and a vault's folder names are not the
+ * site's business: the id only has to tell one added folder from another.
+ * FNV-1a twice, from two starting points.
+ */
+export function shortHash(text: string): string {
+  const fnv = (seed: number) => {
+    let hash = seed >>> 0;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, "0");
+  };
+  return fnv(0x811c9dc5) + fnv(0x01234567);
+}
+
+/**
+ * Whether a manifest's owner is this added folder's.
+ *
+ * 0.4.0 named an extra publish by a slug of its name, which rows no longer
+ * have. Such a manifest in the row's own site folder is taken as its own,
+ * which it almost always is, rather than asked about as somebody else's.
+ */
+export function isOwnManifest(
+  holder: string | undefined,
+  row: ExtraPublish,
+  area: string,
+): boolean {
+  if (holder === ownerIdFor(row)) return true;
+  if (holder === undefined || !holder.startsWith("publish-extra-")) return false;
+  try {
+    return normalizeArea(row.at) === area;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Everything wrong with a row, worded for the person who typed it, or an
  * empty list when it can be published.
  *
- * Two publishes at the same site folder are refused, the main site
- * included: they would each own the folder, and each would delete the
- * other's files. Nesting is allowed -- the outer one leaves the inner one's
- * folder alone, by its manifest -- and so is an extra publish at the root
- * while the main site is in a folder.
+ * Two sites at the same site folder are refused, the main site included:
+ * each would own the folder and delete the other's files. Two sites of the
+ * same vault folder are refused too. Nesting is allowed, in both senses.
  */
 export function problemsWith(
   row: ExtraPublish,
   all: readonly ExtraPublish[],
-  mainSiteFolder: string,
+  main: { folder: string; siteFolder: string },
 ): string[] {
   const problems: string[] = [];
-  if (!row.name) problems.push("It needs a name, which its command is called by.");
-  if (!row.folder) problems.push("It needs a vault folder to publish.");
+  if (!row.folder) problems.push("Choose a vault folder to publish.");
 
   let at: string;
   try {
@@ -99,41 +137,29 @@ export function problemsWith(
     return problems;
   }
 
-  let main: string | null;
+  let mainAt: string | null;
   try {
-    main = normalizeArea(mainSiteFolder);
+    mainAt = normalizeArea(main.siteFolder);
   } catch {
     // The main site's own field reports its own mistake.
-    main = null;
+    mainAt = null;
   }
-  if (main !== null && at === main) {
+  if (mainAt !== null && at === mainAt) {
     problems.push(
       at
-        ? `The main site is published at ${at}/ already; choose another site folder.`
-        : "The main site is published at the root already; give this a site folder.",
+        ? `The main site is published at ${at}/ already; choose another site path.`
+        : "The main site is published at the root already; give this a site path.",
     );
   }
 
-  const others = all.filter((other) => other !== row);
-  if (row.name && others.some((other) => commandIdFor(other) === commandIdFor(row))) {
-    problems.push(`Another extra publish is called "${row.name}" too.`);
+  const mine = tidyPath(row.folder).toLowerCase();
+  if (mine && mine === tidyPath(main.folder).toLowerCase()) {
+    problems.push("This is the main site's folder already.");
   }
-  // One vault folder, one owner: links to its pages can only go to one
-  // address, and the main site has to know whose folder it left out.
-  const mine = row.folder.toLowerCase();
-  const sharing = others.find((other) => {
-    const theirs = other.folder.toLowerCase();
-    return (
-      mine &&
-      theirs &&
-      (mine === theirs || mine.startsWith(`${theirs}/`) || theirs.startsWith(`${mine}/`))
-    );
-  });
-  if (sharing) {
-    problems.push(
-      `"${sharing.name || "Another extra publish"}" sends ${sharing.folder} already, ` +
-        "which overlaps this folder.",
-    );
+
+  const others = all.filter((other) => other !== row);
+  if (mine && others.some((other) => tidyPath(other.folder).toLowerCase() === mine)) {
+    problems.push(`${row.folder} is added twice.`);
   }
   if (
     others.some((other) => {
@@ -144,64 +170,92 @@ export function problemsWith(
       }
     })
   ) {
-    problems.push(`Another extra publish goes to ${at ? `${at}/` : "the root"} too.`);
+    problems.push(`Another added folder goes to ${at ? `${at}/` : "the root"} too.`);
   }
   return problems;
 }
 
 /**
- * The files one extra publish sends, at paths relative to its site folder.
- *
- * `planWholeFolders` with one entry published at `""`: the folder's own
- * layout, from its top. The site folder is applied when the commit is made,
- * like the main site's.
+ * Every site one publish sends: the main one first, then each added folder
+ * settings would let through. Added folders only with a one-folder scope.
  */
-export function planExtraFiles(
-  files: readonly { path: string; size: number }[],
-  row: ExtraPublish,
-  options: {
-    excluded: readonly string[];
-    outputFolders?: readonly string[];
-    maxBytes?: number;
-  },
-): WholeFolderPlan {
-  return planWholeFolders(files, {
-    entries: [{ folder: row.folder, at: "" }],
-    // The whole vault: an extra publish names its folder outright, so the
-    // main site's scope has no say in it.
-    folder: "",
-    excluded: options.excluded,
-    outputFolders: options.outputFolders ?? DEFAULT_OUTPUT_FOLDERS,
-    maxBytes: options.maxBytes ?? DEFAULT_MAX_ASSET_BYTES,
-    tooBigReason: assetSkipReason,
-    claimedBy: () => null,
-    // None of the main build's own paths are this publish's concern; only
-    // its own manifest is.
-    reserved: (url) =>
-      url.toLowerCase() === MANIFEST_PATH
-        ? `${url} is where a publish keeps its record of what it sent`
-        : null,
+export function sitesToPublish(options: {
+  /** The scope: a folder, `""` for the whole vault, null for unchosen. */
+  scope: string | null;
+  siteFolder: string;
+  rows: readonly ExtraPublish[];
+  mainOwner: string;
+}): SiteSpec[] {
+  const main: SiteSpec = {
+    folder: options.scope ?? "",
+    at: safeArea(options.siteFolder),
+    owner: options.mainOwner,
+    main: true,
+  };
+  if (!options.scope) return [main];
+  const added = options.rows
+    .filter(
+      (row) =>
+        problemsWith(row, options.rows, {
+          folder: options.scope ?? "",
+          siteFolder: options.siteFolder,
+        }).length === 0,
+    )
+    .map((row) => ({
+      folder: tidyPath(row.folder),
+      at: normalizeArea(row.at),
+      owner: ownerIdFor(row),
+      main: false,
+    }));
+  return [main, ...added];
+}
+
+function safeArea(value: string): string {
+  try {
+    return normalizeArea(value);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The sites whose notes one site leaves out: every other site whose vault
+ * folder is inside this one's. A site never leaves out its own notes on
+ * account of a site whose folder holds it, which is what lets an added
+ * folder sit inside the main one.
+ */
+export function nestedSites<T extends { folder: string }>(site: T, all: readonly T[]): T[] {
+  const mine = tidyPath(site.folder).toLowerCase();
+  return all.filter((other) => {
+    if (other === site) return false;
+    const theirs = tidyPath(other.folder).toLowerCase();
+    if (!theirs || theirs === mine) return false;
+    return !mine || theirs.startsWith(`${mine}/`);
   });
 }
 
 /**
- * Where a file of an extra publish is, as a url relative to the root of the
- * main site -- which is what every other link target in the build is.
- *
- * The two are folders of one branch, so the way there is up out of the main
- * site's folder to the root of the branch, then down into the extra
- * publish's: from a main site at `notes/`, `checkout/index.html` is
- * `../checkout/index.html`. `relativeUrl` then makes it relative to the page
- * the link is on, as it does for everything else.
+ * A url of one site, as a link from another: up out of the linking site's
+ * folder to the root of the branch, then down into the other's. From a site
+ * at `notes/`, `checkout/index.html` is `../checkout/index.html`.
+ * `relativeUrl` then makes it relative to the page the link is on, as it
+ * does for everything else.
  */
-export function urlFromMainSite(
-  row: ExtraPublish,
-  path: string,
-  mainSiteFolder: string,
-): string {
-  const inside = path.slice(tidyPath(row.folder).length + 1);
-  const at = normalizeArea(row.at);
-  const main = normalizeArea(mainSiteFolder);
-  const up = main ? main.split("/").map(() => "..") : [];
-  return [...up, ...(at ? [at] : []), inside].join("/");
+export function urlBetweenSites(fromAt: string, toAt: string, url: string): string {
+  const up = fromAt ? fromAt.split("/").map(() => "..") : [];
+  return [...up, ...(toAt ? [toAt] : []), url].join("/");
+}
+
+/**
+ * Whether a folder setting's entry has anything to say about a site of
+ * `folder`: it is inside the site's folder, or holds it. An added folder
+ * shares the main site's "Excluded folders" and "Publish folders whole",
+ * and the entries elsewhere in the vault are the main site's business: left
+ * in, each added folder would report them as missing or out of reach.
+ */
+export function concernsFolder(entry: string, folder: string): boolean {
+  const a = tidyPath(entry).toLowerCase();
+  const b = tidyPath(folder).toLowerCase();
+  if (!a || !b) return true;
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }

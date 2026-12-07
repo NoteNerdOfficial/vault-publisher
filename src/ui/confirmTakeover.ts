@@ -4,7 +4,7 @@ import { App, Modal, Setting } from "obsidian";
  * Asking before a publish replaces files in a folder it does not own yet.
  *
  * The usual case is a move: a prototype the main site used to publish at
- * `checkout/` is now an extra publish aimed at the same folder, so the
+ * `checkout/` is now an added folder published at the same path, so the
  * address people already have keeps working. The files in the way are the
  * main site's old copy. That is a fine thing to replace and a bad thing to
  * replace without saying so, because it deletes files from a live site.

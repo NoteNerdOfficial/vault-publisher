@@ -24,7 +24,7 @@ import {
 import { normalizeCustomCssPath } from "../publish/customCss";
 import { pagesAddress } from "../publish/siteFolder";
 import { normalizeArea } from "../github/treePlan";
-import { commandIdFor, problemsWith, type ExtraPublish } from "../publish/extraPublish";
+import { problemsWith, type ExtraPublish } from "../publish/extraPublish";
 import {
   DEFAULT_OUTPUT_FOLDERS,
   isBuildOutput,
@@ -274,8 +274,6 @@ export interface SettingsHost {
   /** Resolves to the authenticated login, or throws. */
   verifyToken(): Promise<string>;
   publish(): Promise<void>;
-  /** Publishes one extra publish, by its command id. */
-  publishExtra(id: string): Promise<void>;
   buildToPreview(): Promise<void>;
   /** Turns review comments into a note in the vault. */
   importReview(): Promise<void>;
@@ -1042,8 +1040,6 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
     );
     showAddress();
 
-    this.renderExtraPublishes(root);
-
     new Setting(root)
       .setName("Custom domain")
       .setDesc(
@@ -1139,6 +1135,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
               this.refreshScope();
             });
         });
+      this.renderExtraPublishes(root);
     }
 
     this.renderExcludes(root);
@@ -3301,9 +3298,10 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
    * the markup is the same markup, in a new wrapper.
    */
   /*
-   * Extra publishes: a vault folder sent as it is into its own folder of the
-   * same site, on its own. One row each, with the address it lands at and
-   * anything that would stop it, kept up to date as the row is typed into.
+   * Added folders: more of the vault, each published as a site of its own at
+   * its own path of the same site. Only offered with a one-folder scope: the
+   * whole vault has nothing left to add. One row each, with the address it
+   * lands at and anything that would stop it, kept up to date as it is typed.
    */
   private renderExtraPublishes(root: HTMLElement): void {
     const host = this.host;
@@ -3313,21 +3311,21 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
       host.settings.extraPublishes = next;
       await host.saveSettings();
     };
+    const main = () => ({
+      folder: host.settings.site.folder ?? "",
+      siteFolder: host.settings.github.siteFolder,
+    });
 
     new Setting(root)
-      .setName("Extra publishes")
+      .setName("More folders")
       .setDesc(
-        "A vault folder, such as a prototype or a built app, sent as it is " +
-          "into its own folder of the same site, and published on its own: " +
-          "publishing it does not rebuild the vault, and publishing the vault " +
-          "leaves it alone. Each one gets a command, Publish <name>." +
-          (host.settings.publishPassword
-            ? " The site password does not lock these: anyone with the address can open them."
-            : ""),
+        "Other vault folders to publish as well, each at its own path of the " +
+          "same site, and each built like the main one: its notes, search, " +
+          "file tree and any prototypes inside it. Publish sends them all.",
       )
       .addButton((button) =>
-        button.setButtonText("Add").onClick(async () => {
-          await save([...rows(), { name: "", folder: "", at: "" }]);
+        button.setButtonText("Add folder").onClick(async () => {
+          await save([...rows(), { folder: "", at: "" }]);
           this.display();
         }),
       );
@@ -3339,8 +3337,8 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
       const describe = () => {
         const now = rows()[index];
         if (!now) return;
-        setting.setName(now.name || "An extra publish with no name yet");
-        const problems = problemsWith(now, rows(), host.settings.github.siteFolder);
+        setting.setName(now.folder || "A folder not chosen yet");
+        const problems = problemsWith(now, rows(), main());
         if (problems.length) {
           setting.setDesc(problems.join(" "));
           return;
@@ -3354,9 +3352,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
           domain: host.settings.site.customDomain,
           folder,
         });
-        setting.setDesc(
-          `${now.folder}, published at ${url ?? (folder ? `${folder}/` : "the root")}`,
-        );
+        setting.setDesc(`Published at ${url ?? (folder ? `${folder}/` : "the root")}`);
       };
       const change = async (patch: Partial<ExtraPublish>) => {
         await save(rows().map((current, at) => (at === index ? { ...current, ...patch } : current)));
@@ -3365,39 +3361,23 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
 
       setting.addText((text) => {
         text.inputEl.spellcheck = false;
-        text
-          .setPlaceholder("name")
-          .setValue(row.name)
-          .onChange(async (value) => change({ name: value.trim() }));
-      });
-      setting.addText((text) => {
-        text.inputEl.spellcheck = false;
         new FolderSuggest(this.app, text.inputEl);
         text
-          .setPlaceholder("vault folder, e.g. proto/dist")
+          .setPlaceholder("vault folder, e.g. design/deck")
           .setValue(row.folder)
           .onChange(async (value) => change({ folder: tidyPath(value) }));
       });
       setting.addText((text) => {
         text.inputEl.spellcheck = false;
         text
-          .setPlaceholder("site folder, e.g. checkout")
+          .setPlaceholder("site path, e.g. deck")
           .setValue(row.at)
           .onChange(async (value) => change({ at: value.trim() }));
       });
       setting.addExtraButton((button) =>
         button
-          .setIcon("upload")
-          .setTooltip("Publish this now")
-          .onClick(() => {
-            const now = rows()[index];
-            if (now) void host.publishExtra(commandIdFor(now));
-          }),
-      );
-      setting.addExtraButton((button) =>
-        button
           .setIcon("trash-2")
-          .setTooltip("Remove from this list (what is already published stays on the site)")
+          .setTooltip("Stop publishing this folder (what is already on the site stays)")
           .onClick(async () => {
             await save(rows().filter((_, at) => at !== index));
             this.display();

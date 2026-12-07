@@ -77,12 +77,12 @@ describe("isHtmlFilePath", () => {
 });
 
 describe("selectHtmlFiles", () => {
-  it("leaves out a folder an extra publish owns", () => {
+  it("leaves out an added folder inside the scope", () => {
     const selected = selectHtmlFiles(
       stubApp(VAULT),
       config({
         folder: "site",
-        publishedElsewhere: [{ name: "Demo", folder: "site/demo", at: "demo" }],
+        publishedElsewhere: [{ folder: "site/demo" }],
       }),
     );
     expect(selected.map((f) => f.path)).toEqual(["site/index.html"]);

@@ -1,19 +1,18 @@
 /**
- * Which extra publish owns a vault path.
+ * Which other site of the publish owns a vault path.
  *
  * On its own, with no imports, because both note selection and HTML
  * selection ask it, and `extraPublish.ts` sits on top of the whole-folders
  * plan that those modules feed: asking from there would be an import cycle.
  */
 
-/** As much of an extra publish as ownership needs. */
+/** As much of another site as ownership needs. */
 export interface OwnedFolder {
-  name: string;
   folder: string;
 }
 
 /**
- * The extra publish that owns a vault path, or null.
+ * The other site that owns a vault path, or null.
  *
  * Case-insensitive, like every other folder rule here: `Proto/dist` and
  * `proto/dist` are one folder on the filesystems most vaults sit on.
