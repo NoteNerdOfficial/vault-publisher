@@ -97,7 +97,9 @@ Three settings, of three different shapes, because a vault that keeps
 everything in one tree and a vault that is private by default want different
 answers:
 
-- **Scope.** One folder, or the whole vault. The coarse answer.
+- **Scope.** One folder, or the whole vault. The coarse answer. With one
+  folder, more folders can be added, each a site of its own at its own path
+  (see [Publishing more than one thing to one site](#publishing-more-than-one-thing-to-one-site)).
 - **Excluded folders** (`excludeFolders.ts`). A list of paths subtracted from
   whatever the scope took in: publish everything except `Journal`, `People`
   and `Archive`. No globs: a literal path has one failure mode, a path that is
@@ -315,77 +317,75 @@ behind it.
 
 ## Publishing more than one thing to one site
 
-One GitHub Pages site can hold more than the vault. The vault can sit at the
-root with a prototype at `/checkout/`, or the other way round, and each one
-is published on its own: updating the prototype's link does not rebuild the
-vault, and publishing the vault leaves the prototype alone. Both settings are
-in the **GitHub** section, and everything goes to the one repository and
-branch configured there.
+One GitHub Pages site can hold more than one folder of the vault. With the
+scope set to **One folder**, the **More folders** list under it adds others,
+each published as a site of its own at its own path: notes at the root and
+a design deck at `/deck/`, say. Everything goes to the one repository and
+branch configured in the **GitHub** section.
 
-**Site folder** puts the vault in a folder of the site instead of at the
-root. Blank is the root, as before. The address it will have is shown
-beneath the field. Nothing about the build changes: every link a page
-carries is relative already, so a site built for the root works one folder
-down.
-
-**Extra publishes** is a list of vault folders, each sent as it is to a
-folder of the site:
+Each row is a vault folder and a site path:
 
 | Field | Example | |
 | --- | --- | --- |
-| Name | `Checkout` | What its command and the publish log call it. |
-| Vault folder | `proto/checkout/dist` | Sent whole, byte for byte. |
-| Site folder | `checkout`, or blank for the root | Where it lands. |
+| Vault folder | `design/deck` | Built like the main site. |
+| Site path | `deck`, or blank for the root | Where it lands. |
 
-Each row gets a command, **Publish Checkout (extra publish)**, and an upload
-button beside it in settings. Nothing is rendered: the folder goes out
-through the same rules as **Publish folders whole**, so excluded folders,
-hidden paths, `node_modules` and the size limit still apply, and `.md`,
-`.canvas` and `.base` files are never sent as source. Two rows cannot go to
-the same site folder or send overlapping vault folders, and neither can go
-where the main site is; the panel says so on the row.
+**Each added folder is built exactly like the main site**: its notes as
+pages, its own search, file tree and front page, and the prototypes inside
+it as they are, with the same theme, password and comment settings. Its
+front page is its own README, index or home note, or the generated overview
+when it has none. The row shows the address it will have, or what stops it:
+two rows at one site path, or a row naming the main site's own folder.
 
-**A folder given to an extra publish leaves the main site.** The vault's own
-build leaves it out whatever the scope is, and a note that links to a page in
-it, or embeds it, is pointed at the extra publish's address. If that has
-never been published, the publish log says the link leads nowhere yet. The
-build report lists each extra publish under **Published separately**.
+**Publish sends every site.** Each is built and checked first, so a problem
+in any of them stops the publish before anything is committed; then each is
+committed into its own path. The upload button on a row publishes that
+folder alone. **Build preview** builds every site too, the main one at the
+top of the preview and each added folder at its site path.
 
-**How the two keep out of each other's way.** Every publish writes a record
+**A folder may sit inside another.** An added folder inside the main one is
+published once, at its own path: the main site leaves it out and links to
+it there. A note that links to or embeds a page of another site points at
+that site's address.
+
+With the scope set to **The whole vault** the list is not offered, since
+everything is published already. Rows saved earlier are kept, and come back
+when the scope is a folder again.
+
+**Site folder**, in the **GitHub** section, puts the main site in a folder
+of the site instead of at the root. Blank is the root. Every link a page
+carries is relative already, so a site built for the root works one folder
+down.
+
+**How the sites keep out of each other's way.** Every site writes a record
 of what it sent, `.vault-publisher-manifest.json`, at the top of its own
-folder, and that record names the publish. A publish replaces only what is in
-its own folder, and leaves every folder holding another publish's record
-alone, so the main site at the root never deletes `checkout/`, and the
-`checkout` publish never touches anything outside it. The commit is made on
-top of what the branch already holds, naming only what changed, so a file
-nobody listed is kept rather than lost.
+folder, and that record says which site it is. A publish replaces only what
+is in its own folder, and leaves every folder holding another site's record
+alone. The commit is made on top of what the branch already holds, naming
+only what changed, so a file nobody listed is kept rather than lost.
 
-**Moving a publish asks before it replaces anything.** A publish that finds
-files in its folder that it did not put there (a prototype moved to the
-address the main site used to serve it from, say) lists them and asks
-before replacing them, and names the publish they came from when their
-record says. An extra publish never replaces the main site's own stylesheets,
-scripts and fonts, whatever the answer. And a publish that finds its own
-record in another folder of the branch, its copy from before its site folder
-changed, offers to remove it; the copy is kept unless you say otherwise,
-because someone may have that address.
+**Moving a site asks before it replaces anything.** A site that finds files
+in its folder that it did not put there lists them and asks before replacing
+them, and names the site they came from when their record says. An added
+folder never replaces the main site's own stylesheets, scripts and fonts,
+whatever the answer. And a site that finds its own record in another folder
+of the branch, its copy from before its path changed, offers to remove it;
+the copy is kept unless you say otherwise, because someone may have that
+address.
 
-**Files that belong to the root only.** `CNAME` is written only by a publish
+**Files that belong to the root only.** `CNAME` is written only by the site
 at the root, since GitHub reads the domain from there and nowhere else; a
-publish in a folder says in its log that it left the domain out.
-`.nojekyll` works only at the root, so a publish in a folder makes sure there
-is one there. And a publish turns GitHub Pages on when it is off, but never
-points it at another branch: that is a decision about the whole site.
+site in a folder says in its log that it left the domain out. `.nojekyll`
+works only at the root, so a site in a folder makes sure there is one there.
+And a publish turns GitHub Pages on when it is off, but never points it at
+another branch: that is a decision about the whole site.
 
-**A password locks the main site only.** Extra publishes go out in the clear,
-and the settings say so when a password is set. A locked root's service
-worker covers the folders beneath it, but passes an unlocked folder's files
-through unchanged.
+**A password locks every site**, each with its own lock.
 
 **A reader's state stays with each site.** Which pages were seen, which tree
-folders were open and the reveal setting are kept per site, so a main site
-and a site in a folder of it on one address do not mix them. Theme, width,
-view and wrapping are the reader's taste and stay shared.
+folders were open and the reveal setting are kept per site, so two sites on
+one address do not mix them. Theme, width, view and wrapping are the
+reader's taste and stay shared.
 
 ## Bringing your own colours and fonts
 
@@ -951,9 +951,9 @@ src/publish/    turning rendered HTML into a site
                   embeds it, with widths to view it at
   wholeFolders.ts folders published entire, for a build whose chunks nothing
                   references
-  extraPublish.ts a vault folder sent as it is to its own folder of the site,
-                  published on its own
-  ownedElsewhere.ts  which publish a vault path belongs to
+  extraPublish.ts more folders, each built as a site of its own at its own
+                  path, and how the sites of one publish link to each other
+  ownedElsewhere.ts  which other site a vault path belongs to
   siteFolder.ts   the main site in a folder: root-only files, and its address
   sourceLink.ts   which repository the site's bar links back to, if any
   excludeFolders.ts  folders the author keeps out of whatever the scope took in

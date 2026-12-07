@@ -25,6 +25,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.1",
+    title: "More folders, each a site of its own",
+    lede:
+      "With one folder chosen to publish, you can add more, each published at its own path " +
+      "of the same site and built just like the main one.",
+    points: [
+      {
+        title: "Built like the main site",
+        text: "Each added folder gets its notes as pages, its own search, file tree and front page, and the prototypes inside it, with the same theme, password and comments.",
+      },
+      {
+        title: "One publish, every site",
+        text: "Publish sends them all, after checking each one first. The upload button on a row sends that folder alone, and Build preview shows every site.",
+      },
+      {
+        title: "Extra publishes became added folders",
+        text: "A folder you added in 0.4.0 now publishes its notes too, at the same path. Only a one-folder scope offers more folders: the whole vault is published already.",
+      },
+      {
+        title: "To try it",
+        text: "Open Settings, set Scope to One folder, and use Add folder under More folders.",
+      },
+    ],
+    link: {
+      text: "Read how it works",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#publishing-more-than-one-thing-to-one-site",
+    },
+  },
+  {
     version: "0.4.0",
     title: "Publish more than one thing to one site",
     lede:
