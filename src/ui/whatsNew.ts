@@ -25,6 +25,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.3",
+    title: "An edit panel that gets out of the way",
+    lede: "Edit mode's panel can now be minimised or hidden while you work, and the bar centres again once it is out of the way.",
+    points: [
+      {
+        title: "Minimise",
+        text: "The arrow in the panel's header folds it to its tabs. A tab, or the arrow again, opens it out.",
+      },
+      {
+        title: "Hide",
+        text: "The X hides the panel even while layers are selected, until Panel on the bar or Cmd+\\ brings it back.",
+      },
+      {
+        title: "Cmd+\\",
+        text: "Brings back a hidden panel first. Once everything is showing, it puts the panel and the bar away together, and brings them back.",
+      },
+    ],
+    link: {
+      text: "Read how it works",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#editing-a-prototype-from-its-preview",
+    },
+  },
+  {
     version: "0.4.2",
     title: "Components, and dragging like a design tool",
     lede:
