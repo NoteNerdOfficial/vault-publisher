@@ -682,8 +682,20 @@ Right-click opens a menu with the same actions as the bar.
 It keeps clear of the panel. Where there isn't room for it on one line,
 **Edit text**, **Duplicate**, **Hide** and **Delete** show as icons first,
 and after that whole groups of buttons move to a second line together.
-Drag a layer to move it, or to reorder it inside its parent. Hold Alt while
-dragging to drag a copy.
+
+**Dragging.** Drag a layer and a copy of it follows the pointer, with the
+original dimmed where it was. Drop it among other layers to put it in their
+layout, where the line shows: in its own row to reorder it, or in another
+frame or another screen to move it there. Hold Cmd while dragging to place it
+freely instead, at the spot you let go, in whatever frame is under the
+pointer, including the empty space beside your screens; the frame it will go
+into is outlined. A layer placed freely keeps that, so dragging it again moves
+it freely and Cmd puts it back in the layout. Hold Alt to drag a copy. When a
+layer lands somewhere that styles it differently, such as a card moved from
+one direction's screen into another's, the panel offers **Keep its look**,
+which writes down what it would lose: the variables it used, then each style
+that changed, as shorthands where they fit. A drag let go over the bar or the
+panel ends where it started.
 
 **Adding layers.** The tools are **Frame** (F), **Rectangle** (R), **Text**
 (T) and **Image** (Shift+Cmd+K). Pick one and the page shows where it would land:
@@ -709,11 +721,17 @@ its size on the page. It opens on what is used where the selection is, so
 the usual next thing is up first. Search covers the whole page. The
 stage's **Add** button adds it by the selection, where a card goes beside
 the other cards, and says where before you click; or drag it, from its row
-or from the stage, onto the page to put it where the line shows. A text
+or from the stage, onto the page. It drags like a layer: a copy follows the
+pointer, it goes where the line shows, and with Cmd it is placed freely, with
+**Keep its look** offered when it lands somewhere that styles it
+differently. A text
 style or component is a copy of the page's own element, so it keeps the
 page's classes and follows its stylesheet, and text arrives ready to type
 over. Once something is added the palette closes, so you see it in place,
-selected; **Insert** opens it again on the same thing.
+selected; **Insert** opens it again on the same thing. Words with a
+component's class (`<span class="btn">Start</span>`) or `role="button"` are
+listed as that component, not as a text style, and a component you have made
+(see **Components and instances** below) is listed once, under its name.
 
 ![Insert open above the bar with the Team plan card selected: the list on
 the left has the page's buttons, cards and lists, each with a small preview
@@ -796,16 +814,24 @@ words, on a ground its words can be seen on (**Auto**, **Light** or
 **Dark**). The guide vault's *Building a slide deck for Edit mode* has a
 full example and how Replace keeps a slide's words.
 
-**The panel** docks to the left or the right and has three tabs:
+**The panel** docks to the left or the right. It opens when something is
+selected and closes when nothing is, so entering Edit mode shows only the
+bar; **Panel** on the bar keeps it open. It has three tabs:
 
-- **Design**, for the selected layers: Position, Auto layout (direction,
-  wrap or grid, alignment, gap, padding, clip content), Sizing (fixed, hug
-  contents or fill container, with minimum and maximum), Appearance
-  (opacity, corner radius, blend), Text, Fill (colours, gradients, how an
-  image fills), Stroke, Effects (shadows and blurs), State and Code. With
-  nothing selected, it shows the page: its background, the page at phone and
-  tablet sizes, how many variables it has, the edit history (also one click
-  away from **History** on the bar), and the shortcuts.
+- **Design**, for the selected layers: the component, then Alignment (left,
+  centre and right, top, middle and bottom, and distributing three or more
+  layers evenly), Position (X and Y, rotation with **Rotate 90°**, **Flip
+  horizontal** and **Flip vertical**, and **Absolute position** or **Detach
+  from auto layout** to take a layer out of its layout), Auto layout
+  (direction, wrap or grid, alignment, gap, **Space between** or **Space
+  around**, padding), Sizing (fixed, hug contents or fill container, with
+  minimum and maximum), Appearance (an eye to hide the layer, opacity,
+  corner radius, blend, clip content), Text, Fill (colours, gradients, how
+  an image fills), Stroke, Effects (shadows and blurs), State and Code, with
+  **Copy HTML** and **Export HTML** (a page of its own, styled as it is
+  here). With nothing selected, it shows the page: its background, the page
+  at phone and tablet sizes, how many variables it has, the edit history
+  (also one click away from **History** on the bar), and the shortcuts.
 - **Layers**, the page as a tree, with search, a toggle to show or hide each
   layer, and drag to reorder.
 - **Variables**, every custom property the page declares, below.
@@ -819,6 +845,39 @@ mode brings them back too.
 the panel applies to all of them. Shift+A adds auto layout. Cmd+G frames the
 selection and Cmd+Shift+G ungroups it. Cmd+Alt+C and Cmd+Alt+V copy and paste
 properties from one layer to others.
+
+**Components and instances.** Components work as in Figma. Select a layer
+and press **Create component** at the top of the Design tab: it becomes a
+main component, named as Insert would name it ("Card", "Primary button"),
+and if other layers look like it (the same tag, classes and layers inside),
+the panel offers to link them as its instances. Duplicating, pasting,
+Alt-dragging or inserting a component makes an instance of it, so each name
+has one main.
+
+- **Change the main, and every instance follows.** A style changed on the
+  main is changed on each instance too, a layer added, deleted, moved or
+  retyped inside it reaches each instance, and so do new words. One Undo
+  takes back the main and its instances together.
+- **Each instance keeps its overrides.** A style an instance has of its own,
+  its own words, and its own image or link (`src`, `alt`, `href`) stay as
+  they are when the main changes. Change an instance and only that instance
+  changes.
+- **The panel says what a layer is.** On a main: its name, which can be
+  changed (its instances follow), how many instances it has, **Select
+  instances**, and a button to make it a plain layer again. On an instance:
+  its component, **Go to main**, **Reset overrides** to make it look exactly
+  like its main, and **Detach instance**. In Layers, a main has the
+  component icon and an instance a hollow diamond.
+- **A component looks the same wherever it goes.** Moved or copied into a
+  screen that styles it differently, a main or an instance keeps its look
+  without asking.
+
+In the file, a main is marked `data-component="Card"` and each instance
+`data-instance-of="Card"`; nothing is kept anywhere else, and a published
+page looks the same with them. An instance whose layers no longer match its
+main's, or whose main has been deleted, stops following, and the panel says
+why. Components link within one file; variants and components shared between
+files are not there yet.
 
 **Where a change goes.** A value set on the layer's own `style` is changed
 there. A value that comes from a stylesheet rule shared by other layers asks
@@ -1003,6 +1062,9 @@ src/overlay/    reviewing a built site, getting the comments back, and
                     bar, and sending edits
   editPanel.ts      the Design and Layers panel
   editTools.ts      multi-select, framing, inserting, states, measuring
+  editMove.ts       dragging: the lifted copy, placing freely, Keep its look
+  editComponents.ts components and instances: making them, and changes to a
+                    main reaching its instances
   editorLinks.ts    links that open a file at a line in your own editor
   editDescribe.ts   Describe: changes for an AI tool, with each layer's code
   editAssets.ts     Insert: a list of the page's own slides, text styles and components, and a stage

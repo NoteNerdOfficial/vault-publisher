@@ -25,6 +25,35 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.2",
+    title: "Components, and dragging like a design tool",
+    lede:
+      "Edit mode's components now work as in Figma: change the main and every instance follows. " +
+      "Layers lift as you drag them, and can be placed anywhere.",
+    points: [
+      {
+        title: "Components and instances",
+        text: "Create component makes a layer a main. Copies of it are instances that follow its styles, layers and words, and each keeps its own words, images and styles.",
+      },
+      {
+        title: "Drag anywhere",
+        text: "A dragged layer follows the pointer. Hold Cmd to place it freely, even beside your screens, and keep its look when it lands in a screen that styles it differently.",
+      },
+      {
+        title: "More in the panel",
+        text: "Alignment and distribute, rotate and flip, Space around, a visibility eye, and Copy or Export HTML. The panel opens once something is selected.",
+      },
+      {
+        title: "To try it",
+        text: "Open a prototype's preview, press E, select a card and press Create component at the top of the Design tab.",
+      },
+    ],
+    link: {
+      text: "Read how it works",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#editing-a-prototype-from-its-preview",
+    },
+  },
+  {
     version: "0.4.1",
     title: "More folders, each a site of its own",
     lede:
