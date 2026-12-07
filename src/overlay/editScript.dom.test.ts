@@ -672,6 +672,12 @@ describe("the edit mode", () => {
     ) as HTMLButtonElement;
   }
 
+  function hideButton(): HTMLElement {
+    const b = shadow().querySelector('.ep-root button[aria-label^="Hide the panel"]');
+    if (!b) throw new Error("no Hide in the panel");
+    return b as HTMLElement;
+  }
+
   function open(target: Element): void {
     boot();
     enter();
@@ -728,6 +734,91 @@ describe("the edit mode", () => {
       click(btn);
       expect(shell.hidden).toBe(true);
       expect(btn.getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("is hidden by its X even with a layer selected, until Panel brings it back", () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p><p data-osp-src="130">b</p></main>');
+      boot();
+      enter();
+      const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      const btn = actionButton("Panel");
+      const [a, b] = Array.from(document.querySelectorAll("p"));
+      click(a, { altKey: true });
+      expect(shell.hidden).toBe(false);
+      expect(btn.getAttribute("aria-pressed")).toBe("true");
+      click(hideButton());
+      expect(shell.hidden).toBe(true);
+      expect(btn.getAttribute("aria-pressed")).toBe("false");
+      // Another selection does not bring it back.
+      click(b, { altKey: true });
+      expect(shell.hidden).toBe(true);
+      click(btn);
+      expect(shell.hidden).toBe(false);
+      // Panel with a layer selected hides it again.
+      click(btn);
+      expect(shell.hidden).toBe(true);
+    });
+
+    it("is brought back by Cmd-backslash first, and the next press puts everything away", () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      boot();
+      enter();
+      const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      const bare = () => shadow().querySelector(".osp-overlay")!.hasAttribute("data-bare");
+      const cmdBackslash = () => key("\\", { code: "Backslash", metaKey: true });
+      click(document.querySelector("p") as Element, { altKey: true });
+      click(hideButton());
+      expect(shell.hidden).toBe(true);
+      cmdBackslash();
+      expect(shell.hidden).toBe(false);
+      expect(bare()).toBe(false);
+      cmdBackslash();
+      expect(bare()).toBe(true);
+      // Back from bare, the panel is back too, even if it was hidden before.
+      click(hideButton());
+      cmdBackslash();
+      expect(bare()).toBe(false);
+      expect(shell.hidden).toBe(false);
+    });
+
+    it("is brought back open by Cmd-backslash even when nothing is selected any more", () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      boot();
+      enter();
+      const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      const bare = () => shadow().querySelector(".osp-overlay")!.hasAttribute("data-bare");
+      click(document.querySelector("p") as Element, { altKey: true });
+      click(hideButton());
+      key("Escape");
+      key("Escape");
+      expect(shell.hidden).toBe(true);
+      key("\\", { code: "Backslash", metaKey: true });
+      expect(bare()).toBe(false);
+      expect(shell.hidden).toBe(false);
+      key("\\", { code: "Backslash", metaKey: true });
+      expect(bare()).toBe(true);
+    });
+
+    it("minimises to its tabs, and a tab opens it out again", () => {
+      page("", '<main data-osp-src="100"><p data-osp-src="110">a</p></main>');
+      boot();
+      enter();
+      const shell = shadow().querySelector(".co-panel") as HTMLElement;
+      click(document.querySelector("p") as Element, { altKey: true });
+      click(panelButton("Minimise the panel"));
+      expect(shell.hasAttribute("data-min")).toBe(true);
+      expect(shadow().querySelector(".ep-root")?.hasAttribute("data-min")).toBe(true);
+      expect(shell.hidden).toBe(false);
+      // Still minimised for the next selection.
+      key("Escape");
+      key("Escape");
+      click(document.querySelector("p") as Element, { altKey: true });
+      expect(shell.hasAttribute("data-min")).toBe(true);
+      click(panelButton("Layers"));
+      expect(shell.hasAttribute("data-min")).toBe(false);
+      click(panelButton("Minimise the panel"));
+      click(panelButton("Open the panel out"));
+      expect(shell.hasAttribute("data-min")).toBe(false);
     });
 
     it("selects from the Layers tab, and adds to the selection with shift", () => {

@@ -816,7 +816,11 @@ full example and how Replace keeps a slide's words.
 
 **The panel** docks to the left or the right. It opens when something is
 selected and closes when nothing is, so entering Edit mode shows only the
-bar; **Panel** on the bar keeps it open. It has three tabs:
+bar; **Panel** on the bar keeps it open. When it is in the way, the arrow in
+its header minimises it to its tabs (a tab opens it out again), and the X
+hides it even while layers are selected, until **Panel** or Cmd+\ brings
+it back. Once everything is showing, Cmd+\ puts the panel and the bar away
+together, and pressed again brings them back. It has three tabs:
 
 - **Design**, for the selected layers: the component, then Alignment (left,
   centre and right, top, middle and bottom, and distributing three or more

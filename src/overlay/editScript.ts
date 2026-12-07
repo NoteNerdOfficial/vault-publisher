@@ -2292,7 +2292,7 @@ ${EDIT_ASSETS}
     if (mod && !event.altKey && !event.shiftKey && (event.code === "Backslash" || key.charCodeAt(0) === 92)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.type === "keydown" && !event.repeat) setBare(!isBare());
+      if (event.type === "keydown" && !event.repeat) toggleUi();
       return;
     }
     // Letters by the key pressed, not the character: Alt changes the character.
@@ -2528,7 +2528,7 @@ ${EDIT_ASSETS}
     unslideBtn.classList.add("ed-quiet", "ed-tool");
     unslideBtn.hidden = true;
     var historyBtn = barButton("history", "History", "History: every edit this session, with Undo to here", showHistory);
-    var panelBtn = barButton("sidebar", "Panel", "Keep the panel open with nothing selected (it opens on its own when something is)", togglePanel);
+    var panelBtn = barButton("sidebar", "Panel", "Show or hide the panel (it opens on its own when something is selected, unless hidden)", togglePanel);
     var describeBtn = barButton("describe", "Describe", "Describe a change here for an AI coding tool, with the code behind it (/)", openDescribe);
     describeBtn.classList.add("ed-describe-btn");
     describeBtn.appendChild(el("kbd", "ed-key", "/"));
@@ -2912,6 +2912,28 @@ ${EDIT_ASSETS}
   function isBare() {
     return !!(host && host.wrap.hasAttribute("data-bare"));
   }
+  /*
+   * Cmd-backslash brings back whatever was put away, and puts everything
+   * away once nothing is. A panel hidden by its X comes back first, open,
+   * with or without a selection: the press that follows puts everything
+   * away.
+   */
+  function toggleUi() {
+    if (isBare()) {
+      self.shared.panelHidden = false;
+      setBare(false);
+      return;
+    }
+    if (self.shared.panelHidden) {
+      self.shared.panelHidden = false;
+      if (!targets().length) self.shared.panelPinned = true;
+      message = "";
+      refresh();
+      return;
+    }
+    setBare(true);
+  }
+
   function setBare(next) {
     if (!host) return;
     host.wrap.toggleAttribute("data-bare", next);
@@ -2971,11 +2993,16 @@ ${EDIT_ASSETS}
    * is read as it is on screen. The bar ran under the panel before, which
    * hid its last buttons behind the Design tab in a narrow pane.
    */
-  function barRoom() {
+  /*
+   * The width the bar has beside the panel. The panel only takes it where
+   * the two would meet: minimised to its tabs at the top, it leaves a bar at
+   * the bottom the whole window, so the bar centres under the notch again.
+   */
+  function barRoom(band) {
     var room = { left: 8, right: hostWin.innerWidth - 8 };
     var root = ui.panel && ui.panel.root;
     var r = root && !root.hidden && root.offsetWidth ? root.getBoundingClientRect() : null;
-    if (r && r.width) {
+    if (r && r.width && (!band || (r.bottom + 8 > band.top && r.top - 8 < band.bottom))) {
       if (r.left + r.width / 2 > hostWin.innerWidth / 2) room.right = Math.min(room.right, r.left - 8);
       else room.left = Math.max(room.left, r.right + 8);
     }
@@ -2985,7 +3012,12 @@ ${EDIT_ASSETS}
   function placeBar() {
     var notch = host.notch && host.notch.getBoundingClientRect();
     var bar = ui.bar;
-    var room = barRoom();
+    var atTop = !!notch && notch.top < hostWin.innerHeight / 2;
+    // Where the bar will sit up and down, so the panel is only made room for
+    // when it reaches that far.
+    var tall = bar.offsetHeight || 96;
+    var edge = atTop ? notch.bottom + 8 : hostWin.innerHeight - ((notch ? hostWin.innerHeight - notch.top : 24) + 8);
+    var room = barRoom(atTop ? { top: edge, bottom: edge + tall } : { top: edge - tall, bottom: edge });
     bar.style.maxWidth = Math.max(240, Math.min(860, room.right - room.left)) + "px";
     if (!bar.hidden) fitBar();
     var width = bar.offsetWidth;
@@ -3107,7 +3139,7 @@ ${EDIT_ASSETS}
     else if (ui.insertMenu.hidden) ui.moreBtn.removeAttribute("aria-expanded");
     syncAssets();
     ui.historyBtn.disabled = !log.length;
-    ui.panelBtn.setAttribute("aria-pressed", self.shared.panelPinned ? "true" : "false");
+    ui.panelBtn.setAttribute("aria-pressed", panelWanted() ? "true" : "false");
     ui.describeBtn.disabled = !selected || !!describing;
     ui.describeBtn.toggleAttribute("data-armed", !!describing);
     // The prompt takes the message line's place while it is open.
@@ -3219,7 +3251,11 @@ ${EDIT_ASSETS}
         ui.layer.hidden = true;
         ui.bar.hidden = true;
       }
-      if (!child && self.shared) self.shared.panelPeek = false;
+      if (!child && self.shared) {
+        self.shared.panelPeek = false;
+        self.shared.panelHidden = false;
+      }
+      if (!child && host && host.panel && host.panel.box) host.panel.box.removeAttribute("data-min");
       if (!child && host) {
         host.wrap.removeAttribute("data-bare");
         if (bareHint) bareHint.hidden = true;
@@ -3298,6 +3334,11 @@ export const EDIT_CSS = `
 /* The panel covers the page, so it covers what is drawn on the page too: the
    selection, its handles, drop lines and measures go under it, not across it. */
 .osp-overlay .co-panel[data-content="edit"] { z-index: 5; }
+.osp-overlay .co-panel[data-content="edit"][data-min] { height: auto; }
+.osp-overlay .co-panel[data-content="edit"][data-min] .co-resizer { display: none; }
+.osp-overlay .ep-root[data-min] .ep-head { border-bottom: 0; }
+.osp-overlay .ep-root[data-min] .ep-search,
+.osp-overlay .ep-root[data-min] .ep-body { display: none; }
 .osp-overlay .ed-layer[hidden], .osp-overlay .ed-box[hidden], .osp-overlay .ed-bar[hidden], .osp-overlay .ed-menu[hidden] { display: none; }
 .osp-overlay .ed-box { position: fixed; box-sizing: border-box; pointer-events: none; }
 .osp-overlay .ed-hover { outline: 1px dashed var(--co-pin); outline-offset: -1px; }

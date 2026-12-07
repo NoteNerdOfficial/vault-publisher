@@ -67,6 +67,8 @@ export const EDIT_PANEL = String.raw`
     button: '<rect x="2" y="6" width="20" height="12" rx="6"/><path d="M8 12h8"/>',
     input: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10v4"/>',
     code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+    fold: '<path d="m18 15-6-6-6 6"/>',
+    unfold: '<path d="m6 9 6 6 6-6"/>',
     toLeft: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9-3 3 3 3"/>',
     toRight: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/><path d="m10 15 3-3-3-3"/>',
     alignL: '<path d="M4 3v18"/><rect width="12" height="5" x="8" y="6" rx="1"/><rect width="7" height="5" x="8" y="13" rx="1"/>',
@@ -657,23 +659,53 @@ export const EDIT_PANEL = String.raw`
    * selected and goes with the last. Two things show it with nothing
    * selected: the Panel button on the bar, which keeps it open until it is
    * pressed again, and anything that asks for one of its sections (History),
-   * which opens it until the next selection takes over. Both live on the
-   * shared object, so a framed screen reads the same answer.
+   * which opens it until the next selection takes over. Hiding it (the X in
+   * its header, or Panel while it is open) keeps it away even with layers
+   * selected, until Panel brings it back. All of it lives on the shared
+   * object, so a framed screen reads the same answer.
    */
   function panelWanted() {
+    if (self.shared.panelHidden) return false;
     return targets().length > 0 || !!self.shared.panelPinned || !!self.shared.panelPeek;
   }
 
   function togglePanel() {
-    var showing = panelWanted();
-    self.shared.panelPinned = !showing;
+    if (panelWanted()) {
+      // With layers selected it is hidden; with none, it goes back to
+      // following the selection.
+      if (targets().length) hidePanel();
+      else {
+        self.shared.panelPinned = false;
+        self.shared.panelPeek = false;
+        refresh();
+      }
+      return;
+    }
+    self.shared.panelHidden = false;
+    self.shared.panelPinned = !targets().length;
     self.shared.panelPeek = false;
+    refresh();
+  }
+
+  function hidePanel() {
+    self.shared.panelHidden = true;
+    self.shared.panelPinned = false;
+    self.shared.panelPeek = false;
+    message = "Panel hidden. Panel on the bar or " + BARE_KEY + " brings it back.";
+    refresh();
+  }
+
+  /* Folds the panel to its tabs, or opens it out again. */
+  function minimisePanel(on) {
+    self.shared.panelMin = on;
     refresh();
   }
 
   /* Opens the Design tab at a section, unfolded, scrolled to and lit up. */
   function showSection(id) {
     if (!targets().length) self.shared.panelPeek = true;
+    self.shared.panelHidden = false;
+    self.shared.panelMin = false;
     tab = "design";
     if (id && folded[id]) folded[id] = false;
     flashSec = id || null;
@@ -2879,6 +2911,8 @@ export const EDIT_PANEL = String.raw`
       b.addEventListener("click", function (event) {
         event.stopPropagation();
         tab = t[0];
+        // A tab picked from the folded panel opens it out again.
+        self.shared.panelMin = false;
         refresh();
       });
       tabs.appendChild(b);
@@ -2890,6 +2924,12 @@ export const EDIT_PANEL = String.raw`
       refresh();
     });
     head.appendChild(dock);
+    var fold = iconButton("fold", "Minimise the panel", function () {
+      minimisePanel(!self.shared.panelMin);
+    });
+    head.appendChild(fold);
+    var hide = iconButton("close", "Hide the panel (Panel on the bar or " + BARE_KEY + " brings it back)", hidePanel);
+    head.appendChild(hide);
     root.appendChild(head);
     var search = el("div", "ep-search");
     search.innerHTML = icon("search", 13);
@@ -2905,7 +2945,7 @@ export const EDIT_PANEL = String.raw`
     var body = el("div", "ep-body");
     root.appendChild(body);
     slot.appendChild(root);
-    return { root: root, tabs: tabs, tabButtons: tabButtons, dock: dock, search: search, body: body };
+    return { root: root, tabs: tabs, tabButtons: tabButtons, dock: dock, fold: fold, search: search, body: body };
   }
 
   function renderPanel() {
@@ -2914,7 +2954,16 @@ export const EDIT_PANEL = String.raw`
     p.root.hidden = !owns();
     if (!owns()) return;
     if (targets().length) self.shared.panelPeek = false;
-    if (host.panel && host.panel.box) host.panel.box.hidden = !panelWanted();
+    var min = !!self.shared.panelMin;
+    if (host.panel && host.panel.box) {
+      host.panel.box.hidden = !panelWanted();
+      host.panel.box.toggleAttribute("data-min", min);
+    }
+    p.root.toggleAttribute("data-min", min);
+    p.fold.innerHTML = icon(min ? "unfold" : "fold");
+    p.fold.title = min ? "Open the panel out" : "Minimise the panel";
+    p.fold.setAttribute("aria-label", p.fold.title);
+    p.fold.setAttribute("aria-expanded", min ? "false" : "true");
     // A field being typed in is not torn down under the typing.
     var focused = p.root.getRootNode && p.root.getRootNode().activeElement;
     if (focused && focused.hasAttribute && focused.hasAttribute("data-ep-keep") && p.body.contains(focused)) return;
