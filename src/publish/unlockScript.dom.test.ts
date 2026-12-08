@@ -457,8 +457,20 @@ describe("the reader, with the service worker in charge", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
       openShell("html-as-is/index.html");
-      const done = unlock();
-      await vi.advanceTimersByTimeAsync(3500);
+      // Advanced in steps until the unlock is done, not once: decrypting is
+      // WebCrypto, which runs in real time, and on a slow runner it finished
+      // after a single advance had passed. The waits it queued then sat on a
+      // clock that never moved again, and the test timed out. setImmediate is
+      // real here, so each step also lets that work go on.
+      let finished = false;
+      const done = unlock().then(() => {
+        finished = true;
+      });
+      const until = Date.now() + 4000;
+      while (!finished && Date.now() < until) {
+        await vi.advanceTimersByTimeAsync(500);
+        await new Promise((r) => setImmediate(r));
+      }
       await done;
     } finally {
       vi.useRealTimers();
