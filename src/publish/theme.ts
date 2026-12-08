@@ -1879,6 +1879,13 @@ body {
 .osp-tree-tool[aria-pressed="true"] { color: var(--osp-accent); }
 .osp-tree-tool:focus-visible { outline: 2px solid var(--osp-accent); outline-offset: 1px; }
 
+/* The other sites of the same publish, above Browse and ruled off from it. */
+.osp-sites {
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.35rem;
+  border-bottom: var(--osp-rule) solid var(--osp-border);
+}
+
 /* --- Start here -------------------------------------------------------
  * The author's starting points, pinned above the tree.
  *
@@ -1928,7 +1935,7 @@ body {
 .osp-pins-rest[open] .osp-pins-less { display: inline; }
 .osp-pins-rest[open] .osp-pins-count { display: none; }
 
-.osp-tree, .osp-tree ul, .osp-pin-list, .osp-outline, .osp-outline ul, .osp-graph-key {
+.osp-tree, .osp-tree ul, .osp-pin-list, .osp-site-list, .osp-outline, .osp-outline ul, .osp-graph-key {
   list-style: none;
   margin: 0;
   padding: 0;

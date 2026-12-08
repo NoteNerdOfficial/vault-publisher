@@ -159,6 +159,7 @@ import {
   nestedSites,
   ownerIdFor,
   parseExtraPublishes,
+  siteLinks,
   sitesToPublish,
   urlBetweenSites,
   type ExtraPublish,
@@ -532,6 +533,12 @@ export default class VaultPublisherPlugin extends Plugin {
    * build. Null until read from disk or set by a build.
    */
   private previewSources: Map<string, string> | null = null;
+  /**
+   * Preview path to vault path, for every page the last preview rendered
+   * from a note, in every site. Apart from `previewSources` because that
+   * map is also what edit mode may write, and a rendered note is not.
+   */
+  private previewNotes: Map<string, string> | null = null;
   /** Withdraws the preview from Terminus's browser; null while not offered. */
   private terminusUnregister: (() => void) | null = null;
   /** What Edit mode last wrote, for telling Terminus a page shows it already. */
@@ -647,7 +654,7 @@ export default class VaultPublisherPlugin extends Plugin {
         if (!path) return null;
         const asIs = this.previewSources?.get(path);
         if (asIs) return asIs;
-        const note = notePathForPreview(path, this.settings.site.folder);
+        const note = this.previewNoteFor(path);
         return note && this.app.vault.getAbstractFileByPath(note) instanceof TFile ? note : null;
       },
       // An as-is page and what it carries are served from the vault file as
@@ -656,8 +663,10 @@ export default class VaultPublisherPlugin extends Plugin {
       // built again, and is, when the note changed after the page was built.
       refresh: async (pageUrl) => {
         const path = previewPathOf(pageUrl);
-        if (!path || this.previewSources?.has(path)) return;
-        const note = notePathForPreview(path, this.settings.site.folder);
+        if (!path) return;
+        await this.loadPreviewSources();
+        if (this.previewSources?.has(path)) return;
+        const note = this.previewNoteFor(path);
         const file = note ? this.app.vault.getAbstractFileByPath(note) : null;
         if (!(file instanceof TFile)) return;
         const built = await this.app.vault.adapter.stat(normalizePath(`${PREVIEW_FOLDER}/${path}`));
@@ -1039,6 +1048,7 @@ export default class VaultPublisherPlugin extends Plugin {
     site: SiteSpec,
     sites: SiteSpec[],
     placed: (site: SiteSpec) => string,
+    listed: SiteSpec[] = sites,
   ): SiteConfig {
     const base = this.baseConfig();
     const own = (s: SiteSpec): SiteConfig => ({
@@ -1062,6 +1072,9 @@ export default class VaultPublisherPlugin extends Plugin {
           }),
     });
     if (sites.length === 1) return own(site);
+    // The sites at the top of the tree: every one this build puts somewhere
+    // a link can reach.
+    const links = siteLinks(site, listed, placed, base.siteName);
     const elsewhereTargets = sites
       .filter((other) => other !== site)
       .flatMap((other) =>
@@ -1070,7 +1083,7 @@ export default class VaultPublisherPlugin extends Plugin {
           url: urlBetweenSites(placed(site), placed(other), target.url),
         })),
       );
-    return { ...own(site), elsewhereTargets };
+    return { ...own(site), elsewhereTargets, sites: links };
   }
 
   /**
@@ -1085,11 +1098,14 @@ export default class VaultPublisherPlugin extends Plugin {
   ): Promise<Array<{ site: SiteSpec; result: BuildResult }>> {
     const sites = this.sites();
     const placed = (site: SiteSpec) => (preview && site.main ? "" : site.at);
+    // A preview leaves out an added folder at the root, where it puts the
+    // main site instead (see `buildToPreview`), so no tree lists it there.
+    const listed = preview ? sites.filter((s) => s.main || s.at) : sites;
     const built: Array<{ site: SiteSpec; result: BuildResult }> = [];
     // One site alone still knows every other one: its links to them go to
     // where they are published, and it leaves out the folders they own.
     for (const site of sites.filter((s) => only === undefined || s.owner === only)) {
-      const config = { ...this.siteConfig(site, sites, placed), ...overrides(site) };
+      const config = { ...this.siteConfig(site, sites, placed, listed), ...overrides(site) };
       built.push({ site, result: await this.build(config) });
     }
     await this.writeBuildReport(
@@ -1186,6 +1202,7 @@ export default class VaultPublisherPlugin extends Plugin {
     const adapter = this.app.vault.adapter;
     const written = new Set<string>();
     const sources: Array<{ url: string; sourcePath: string }> = [];
+    const notes: Array<{ url: string; sourcePath: string }> = [];
     for (const { site, result } of built) {
       const prefix = site.main ? "" : site.at;
       if (!site.main && !prefix) {
@@ -1215,6 +1232,9 @@ export default class VaultPublisherPlugin extends Plugin {
       ]) {
         sources.push({ url: into(source.url.replace(/^\/+/, "")), sourcePath: source.sourcePath });
       }
+      for (const page of result.pages) {
+        notes.push({ url: into(page.url.replace(/^\/+/, "")), sourcePath: page.sourcePath });
+      }
     }
 
     // What the build stopped producing has to go, or a renamed note leaves a
@@ -1224,7 +1244,7 @@ export default class VaultPublisherPlugin extends Plugin {
       console.warn(`vault-publisher: could not remove ${failure.path}: ${failure.reason}`);
     }
 
-    await this.savePreviewSources(sources);
+    await this.savePreviewSources(sources, notes);
 
     const removed = pruned.removed.length
       ? `, removed ${pruned.removed.length} stale ${pruned.removed.length === 1 ? "file" : "files"}`
@@ -1550,16 +1570,43 @@ export default class VaultPublisherPlugin extends Plugin {
     };
   }
 
+  /**
+   * The note a preview page was rendered from, by the last preview's record
+   * of it, in whichever site it is. Guessed from the main site's folder for
+   * a page that record does not have: a preview built before it was kept,
+   * or a note written since the last build, whose reload has to find it to
+   * rebuild. The caller checks the guess against the vault.
+   */
+  private previewNoteFor(previewPath: string): string | null {
+    return (
+      this.previewNotes?.get(previewPath) ??
+      notePathForPreview(previewPath, this.settings.site.folder)
+    );
+  }
+
   private previewSourcesPath(): string {
     return normalizePath(`${this.manifest.dir ?? ""}/${PREVIEW_SOURCES_FILE}`);
   }
 
-  private async savePreviewSources(sources: Array<{ url: string; sourcePath: string }>): Promise<void> {
-    this.previewSources = new Map(sources.map((page) => [page.url.replace(/^\/+/, ""), page.sourcePath]));
+  private async savePreviewSources(
+    sources: Array<{ url: string; sourcePath: string }>,
+    notes: Array<{ url: string; sourcePath: string }>,
+  ): Promise<void> {
+    const byUrl = (list: Array<{ url: string; sourcePath: string }>) =>
+      new Map(list.map((page) => [page.url.replace(/^\/+/, ""), page.sourcePath]));
+    this.previewSources = byUrl(sources);
+    this.previewNotes = byUrl(notes);
     try {
       await this.app.vault.adapter.write(
         this.previewSourcesPath(),
-        JSON.stringify({ pages: Object.fromEntries(this.previewSources) }, null, 2),
+        JSON.stringify(
+          {
+            pages: Object.fromEntries(this.previewSources),
+            notes: Object.fromEntries(this.previewNotes),
+          },
+          null,
+          2,
+        ),
       );
     } catch (error) {
       // The map is still in memory for this session; only a restart loses it.
@@ -1570,13 +1617,20 @@ export default class VaultPublisherPlugin extends Plugin {
   private async loadPreviewSources(): Promise<void> {
     if (this.previewSources) return;
     this.previewSources = new Map();
+    this.previewNotes = new Map();
     const adapter = this.app.vault.adapter;
     const path = this.previewSourcesPath();
     try {
       if (!(await adapter.exists(path))) return;
-      const parsed = JSON.parse(await adapter.read(path)) as { pages?: Record<string, unknown> };
+      const parsed = JSON.parse(await adapter.read(path)) as {
+        pages?: Record<string, unknown>;
+        notes?: Record<string, unknown>;
+      };
       for (const [url, source] of Object.entries(parsed.pages ?? {})) {
         if (typeof source === "string" && source) this.previewSources.set(url, source);
+      }
+      for (const [url, source] of Object.entries(parsed.notes ?? {})) {
+        if (typeof source === "string" && source) this.previewNotes.set(url, source);
       }
     } catch {
       // Unreadable: the next preview build writes a good one.

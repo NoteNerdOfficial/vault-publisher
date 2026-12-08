@@ -246,6 +246,41 @@ export function urlBetweenSites(fromAt: string, toAt: string, url: string): stri
   return [...up, ...(toAt ? [toAt] : []), url].join("/");
 }
 
+/** One site of a publish, as the file tree of another lists it. */
+export interface SiteLink {
+  /** The main site's name, or an added folder's last site-path segment. */
+  label: string;
+  /** Its front page, relative to the root of the site doing the linking. */
+  url: string;
+  /** Whether this is the site the list is on. */
+  current: boolean;
+}
+
+/**
+ * The sites one site's tree lists at its top: every site of the publish,
+ * the main one first, with the one being read marked. Empty for a publish
+ * of one site, which has nowhere else to go.
+ *
+ * An added folder is labelled by its site path rather than its vault
+ * folder: the path is in the address already, and the vault folder's name
+ * is kept off the site (see `ownerIdFor`).
+ */
+export function siteLinks<T extends Pick<SiteSpec, "at" | "main">>(
+  site: T,
+  all: readonly T[],
+  placed: (site: T) => string,
+  mainName: string,
+): SiteLink[] {
+  if (all.length < 2) return [];
+  return all.map((other) => ({
+    label: other.main
+      ? mainName.trim() || "Main site"
+      : other.at.split("/").pop() || "Home",
+    url: other === site ? "index.html" : urlBetweenSites(placed(site), placed(other), "index.html"),
+    current: other === site,
+  }));
+}
+
 /**
  * Whether a folder setting's entry has anything to say about a site of
  * `folder`: it is inside the site's folder, or holds it. An added folder

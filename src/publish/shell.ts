@@ -16,6 +16,7 @@
  */
 
 import { Mention } from "./backlinks";
+import type { SiteLink } from "./extraPublish";
 import { LocalGraph } from "./graph";
 import { NavBucket, NavNode, NavNote, relativeDay } from "./nav";
 import { Heading } from "./page";
@@ -94,6 +95,11 @@ export interface ShellInput {
    * a browser should follow.
    */
   sourceUrl?: string;
+  /**
+   * The sites of the same publish, this one marked, listed at the top of the
+   * tree. Absent or empty for a site published alone, which lists none.
+   */
+  sites?: SiteLink[];
 }
 
 export function escapeHtml(value: string): string {
@@ -131,6 +137,8 @@ const PATHS: Record<string, string> = {
     '<path d="M10.6 13.4a4 4 0 0 0 5.66 0l2.83-2.83a4 4 0 1 0-5.66-5.66l-1.1 1.1"/>' +
     '<path d="M13.4 10.6a4 4 0 0 0-5.66 0L4.9 13.4a4 4 0 1 0 5.66 5.66l1.1-1.1"/>',
   check: '<path d="m4 12.5 5 5L20 6.5"/>',
+  // A globe, for a site of the same publish: somewhere else, not a folder.
+  site: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/>',
   // The two reading modes. A book for the rendering and the angle brackets
   // every editor uses for source: the buttons carry words too, so these only
   // have to tell the pair apart at a glance.
@@ -692,9 +700,43 @@ export function vaultPanel(input: ShellInput): string {
     // while the tree scrolls. See `pinnedSection`.
     pinnedSection(input) +
     `<div class="osp-panel-body osp-scroll">` +
+    sitesSection(input) +
     browseHead(input) +
     `<ul class="osp-tree">${treeMarkup(input.nav, input, 0)}</ul>` +
     `</div></aside>`
+  );
+}
+
+/**
+ * The other sites of the same publish, at the top of the tree.
+ *
+ * Each added folder is a site of its own with its own tree, so without this
+ * the only way from one to another is a link somebody wrote in a note.
+ *
+ * Its own list rather than rows of `.osp-tree`: the script reads that list
+ * for search, the new-and-changed dots and auto-reveal, and a site is none
+ * of those. Inside the scrolling body, above "Browse", so it scrolls away
+ * and leaves the tree's own label pinned as before.
+ */
+export function sitesSection(input: ShellInput): string {
+  const sites = input.sites ?? [];
+  if (sites.length < 2) return "";
+  return (
+    `<nav class="osp-sites" aria-label="Sites">` +
+    `<h2 class="osp-group-title">Sites<span class="osp-count">${sites.length}</span></h2>` +
+    `<ul class="osp-site-list">` +
+    sites
+      .map(
+        (site) =>
+          `<li><a class="osp-row${site.current ? " osp-current" : ""}" ` +
+          `href="${input.root}${escapeHtml(encodeUrlPath(site.url))}"` +
+          (site.current ? ` aria-current="true"` : "") +
+          `>` +
+          icon("site", "osp-icon-sm") +
+          `<span class="osp-label">${escapeHtml(site.label)}</span></a></li>`,
+      )
+      .join("") +
+    `</ul></nav>`
   );
 }
 

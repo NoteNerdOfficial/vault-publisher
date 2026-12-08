@@ -6,6 +6,7 @@ import {
   parseExtraPublishes,
   problemsWith,
   shortHash,
+  siteLinks,
   sitesToPublish,
   urlBetweenSites,
   type ExtraPublish,
@@ -161,5 +162,43 @@ describe("urlBetweenSites", () => {
 
   it("reaches a site at the root", () => {
     expect(urlBetweenSites("deck", "", "index.html")).toBe("../index.html");
+  });
+});
+
+describe("siteLinks", () => {
+  const main = { at: "", main: true };
+  const deck = { at: "work/deck", main: false };
+  const notes = { at: "notes", main: false };
+  const all = [main, deck, notes];
+  const placed = (site: { at: string }) => site.at;
+
+  it("lists nothing for a publish of one site", () => {
+    expect(siteLinks(main, [main], placed, "Garden")).toEqual([]);
+  });
+
+  it("lists every site, main first, from the main site", () => {
+    expect(siteLinks(main, all, placed, "Garden")).toEqual([
+      { label: "Garden", url: "index.html", current: true },
+      { label: "deck", url: "work/deck/index.html", current: false },
+      { label: "notes", url: "notes/index.html", current: false },
+    ]);
+  });
+
+  it("goes up out of an added folder to reach the others", () => {
+    expect(siteLinks(deck, all, placed, "Garden")).toEqual([
+      { label: "Garden", url: "../../index.html", current: false },
+      { label: "deck", url: "index.html", current: true },
+      { label: "notes", url: "../../notes/index.html", current: false },
+    ]);
+  });
+
+  it("follows where each site is placed, as a preview moves the main one", () => {
+    const moved = { at: "site", main: true };
+    const preview = (site: { at: string; main: boolean }) => (site.main ? "" : site.at);
+    expect(siteLinks(notes, [moved, notes], preview, "")[0]).toEqual({
+      label: "Main site",
+      url: "../index.html",
+      current: false,
+    });
   });
 });

@@ -582,3 +582,35 @@ describe("an as-is HTML page in the file tree", () => {
     expect(row.slice(0, row.indexOf("</a>"))).toContain('d="M14 3v5h5"');
   });
 });
+
+describe("the other sites, at the top of the tree", () => {
+  const sites = [
+    { label: "Garden", url: "../index.html", current: false },
+    { label: "deck", url: "index.html", current: true },
+  ];
+
+  it("lists nothing for a site published alone", () => {
+    expect(vaultPanel(shell())).not.toContain("osp-sites");
+    expect(vaultPanel(shell({ sites: [sites[1]] }))).not.toContain("osp-sites");
+  });
+
+  it("links each site's front page from this page, and marks this one", () => {
+    const panel = vaultPanel(shell({ root: "../", sites }));
+    expect(panel).toContain(`href="../../index.html"`);
+    expect(panel).toMatch(/<a class="osp-row osp-current" href="\.\.\/index\.html" aria-current="true">/);
+    expect(panel).toContain(">Garden</span>");
+    expect(panel).toContain(">deck</span>");
+  });
+
+  it("sits above Browse, outside the list search and reveal read", () => {
+    const panel = vaultPanel(shell({ sites }));
+    expect(panel.indexOf("osp-sites")).toBeLessThan(panel.indexOf("osp-browse-title"));
+    const list = panel.slice(panel.indexOf("osp-sites"), panel.indexOf("osp-browse-title"));
+    expect(list).not.toContain("osp-tree");
+  });
+
+  it("escapes a site's name", () => {
+    const panel = vaultPanel(shell({ sites: [{ label: "<b>", url: "index.html", current: true }, sites[0]] }));
+    expect(panel).toContain("&lt;b&gt;");
+  });
+});

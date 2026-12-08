@@ -1,4 +1,5 @@
 import type { SharedConfig } from "../overlay/shared";
+import type { SiteLink } from "./extraPublish";
 import { App, TFile } from "obsidian";
 import { createRenderHost, renderFile } from "../render/renderNote";
 import { waitForDataviewIndex } from "../render/settle";
@@ -321,6 +322,11 @@ export interface SiteConfig {
    * published as it is, which an embed frames.
    */
   elsewhereTargets?: Array<LinkTarget & { asIs: boolean }>;
+  /**
+   * Every site of the same publish, this one included, for the top of the
+   * file tree. Empty or absent for a publish of one site. See `siteLinks`.
+   */
+  sites?: SiteLink[];
   /** Theme name from themes.ts. Falls back to the default when unknown. */
   theme?: string;
   /**
@@ -1437,6 +1443,7 @@ export async function buildSite(
     today,
     noteCount: navNotes.length,
     sourceUrl: config.sourceUrl,
+    sites: config.sites,
   });
 
   if (home.unresolved) {
@@ -1516,6 +1523,7 @@ export async function buildSite(
           today,
           noteCount: navNotes.length,
           sourceUrl: config.sourceUrl,
+          sites: config.sites,
         },
       }),
     });
