@@ -25,6 +25,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.4",
+    title: "Move between sites in a preview",
+    lede: "With added folders, a preview now links every site from the top of its file tree, so you can check them all from one place.",
+    points: [
+      {
+        title: "Sites, at the top of the tree",
+        text: "Each site of the preview lists the main site and every added folder above Browse, with the one you are in marked.",
+      },
+      {
+        title: "Published sites are unchanged",
+        text: "The list is only in the preview. A published site keeps its own file tree and nothing more, as before.",
+      },
+      {
+        title: "Notes in added folders, in Terminus",
+        text: "A comment left in Terminus on a page of an added folder now names the note behind it, and a reload rebuilds the page after the note changes.",
+      },
+    ],
+    link: {
+      text: "Read about added folders",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#publishing-more-than-one-thing-to-one-site",
+    },
+  },
+  {
     version: "0.4.3",
     title: "An edit panel that gets out of the way",
     lede: "Edit mode's panel can now be minimised or hidden while you work, and the bar centres again once it is out of the way.",

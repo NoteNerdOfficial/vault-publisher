@@ -341,7 +341,10 @@ two rows at one site path, or a row naming the main site's own folder.
 in any of them stops the publish before anything is committed; then each is
 committed into its own path. The upload button on a row publishes that
 folder alone. **Build preview** builds every site too, the main one at the
-top of the preview and each added folder at its site path.
+top of the preview and each added folder at its site path. In the preview, a
+**Sites** list at the top of every site's file tree links them all, so you
+can move from one to another while checking them. A published site does not
+have it: each keeps its own file tree alone.
 
 **A folder may sit inside another.** An added folder inside the main one is
 published once, at its own path: the main site leaves it out and links to
