@@ -1048,7 +1048,7 @@ export default class VaultPublisherPlugin extends Plugin {
     site: SiteSpec,
     sites: SiteSpec[],
     placed: (site: SiteSpec) => string,
-    listed: SiteSpec[] = sites,
+    listed: SiteSpec[] = [],
   ): SiteConfig {
     const base = this.baseConfig();
     const own = (s: SiteSpec): SiteConfig => ({
@@ -1072,8 +1072,8 @@ export default class VaultPublisherPlugin extends Plugin {
           }),
     });
     if (sites.length === 1) return own(site);
-    // The sites at the top of the tree: every one this build puts somewhere
-    // a link can reach.
+    // The sites at the top of the tree, in a preview: every one it puts
+    // somewhere a link can reach. None for a publish (see `buildSites`).
     const links = siteLinks(site, listed, placed, base.siteName);
     const elsewhereTargets = sites
       .filter((other) => other !== site)
@@ -1098,9 +1098,11 @@ export default class VaultPublisherPlugin extends Plugin {
   ): Promise<Array<{ site: SiteSpec; result: BuildResult }>> {
     const sites = this.sites();
     const placed = (site: SiteSpec) => (preview && site.main ? "" : site.at);
-    // A preview leaves out an added folder at the root, where it puts the
-    // main site instead (see `buildToPreview`), so no tree lists it there.
-    const listed = preview ? sites.filter((s) => s.main || s.at) : sites;
+    // The Sites list is for checking a preview, and only a preview has it:
+    // a published site looks as it always did, its own tree and nothing
+    // above it. A preview leaves out an added folder at the root, where it
+    // puts the main site instead (see `buildToPreview`), so it lists none.
+    const listed = preview ? sites.filter((s) => s.main || s.at) : [];
     const built: Array<{ site: SiteSpec; result: BuildResult }> = [];
     // One site alone still knows every other one: its links to them go to
     // where they are published, and it leaves out the folders they own.

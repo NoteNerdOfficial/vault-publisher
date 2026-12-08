@@ -257,9 +257,9 @@ export interface SiteLink {
 }
 
 /**
- * The sites one site's tree lists at its top: every site of the publish,
- * the main one first, with the one being read marked. Empty for a publish
- * of one site, which has nowhere else to go.
+ * The sites one site's tree lists at its top in a preview: every site,
+ * the main one first, with the one being read marked. Empty for a site
+ * alone, which has nowhere else to go.
  *
  * An added folder is labelled by its site path rather than its vault
  * folder: the path is in the address already, and the vault folder's name

@@ -96,8 +96,8 @@ export interface ShellInput {
    */
   sourceUrl?: string;
   /**
-   * The sites of the same publish, this one marked, listed at the top of the
-   * tree. Absent or empty for a site published alone, which lists none.
+   * The sites of the same preview, this one marked, listed at the top of
+   * the tree. Absent on a published site, and in a preview of one site.
    */
   sites?: SiteLink[];
 }
@@ -708,20 +708,30 @@ export function vaultPanel(input: ShellInput): string {
 }
 
 /**
- * The other sites of the same publish, at the top of the tree.
+ * The other sites of the same preview, at the top of the tree.
  *
  * Each added folder is a site of its own with its own tree, so without this
- * the only way from one to another is a link somebody wrote in a note.
+ * the only way from one to another in a preview is a link somebody wrote in
+ * a note. A published site does not have it: it keeps its own tree alone.
+ *
+ * Its styles come with it rather than from the site's stylesheet, so a
+ * publish ships the same stylesheet it did before the list existed.
  *
  * Its own list rather than rows of `.osp-tree`: the script reads that list
  * for search, the new-and-changed dots and auto-reveal, and a site is none
  * of those. Inside the scrolling body, above "Browse", so it scrolls away
  * and leaves the tree's own label pinned as before.
  */
+const SITES_CSS =
+  ".osp-sites{margin-bottom:0.35rem;padding-bottom:0.35rem;" +
+  "border-bottom:var(--osp-rule) solid var(--osp-border)}" +
+  ".osp-site-list{list-style:none;margin:0;padding:0}";
+
 export function sitesSection(input: ShellInput): string {
   const sites = input.sites ?? [];
   if (sites.length < 2) return "";
   return (
+    `<style>${SITES_CSS}</style>` +
     `<nav class="osp-sites" aria-label="Sites">` +
     `<h2 class="osp-group-title">Sites<span class="osp-count">${sites.length}</span></h2>` +
     `<ul class="osp-site-list">` +

@@ -609,7 +609,12 @@ describe("the other sites, at the top of the tree", () => {
     expect(list).not.toContain("osp-tree");
   });
 
-  it("escapes a site's name", () => {
+  it("carries its own styles, so a published site's stylesheet is untouched", () => {
+    expect(vaultPanel(shell({ sites }))).toMatch(/<style>[^<]*\.osp-sites\{/);
+    expect(siteCss()).not.toContain("osp-site");
+  });
+
+    it("escapes a site's name", () => {
     const panel = vaultPanel(shell({ sites: [{ label: "<b>", url: "index.html", current: true }, sites[0]] }));
     expect(panel).toContain("&lt;b&gt;");
   });

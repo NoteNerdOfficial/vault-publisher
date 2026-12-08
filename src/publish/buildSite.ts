@@ -323,8 +323,9 @@ export interface SiteConfig {
    */
   elsewhereTargets?: Array<LinkTarget & { asIs: boolean }>;
   /**
-   * Every site of the same publish, this one included, for the top of the
-   * file tree. Empty or absent for a publish of one site. See `siteLinks`.
+   * Every site of the same preview, this one included, for the top of the
+   * file tree. Absent for a publish, and for a preview of one site, which
+   * list none. See `siteLinks`.
    */
   sites?: SiteLink[];
   /** Theme name from themes.ts. Falls back to the default when unknown. */
