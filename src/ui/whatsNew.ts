@@ -25,6 +25,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.5",
+    title: "Pictures other plugins draw now publish",
+    lede: "A frame embedded from a design, a chart, or anything else a plugin draws into a canvas now appears on the published page instead of an empty box.",
+    points: [
+      {
+        title: "Saved as pictures",
+        text: "Each drawn canvas is saved as a PNG while the note is rendered and shown at the size it had in the note, labelled with the embed's name.",
+      },
+      {
+        title: "Uploaded once",
+        text: "A picture is named after its content, so one that did not change is not uploaded again, and the same picture on two pages is one file.",
+      },
+      {
+        title: "Reported when it can't be read",
+        text: "A canvas that refuses to be read back, such as one that drew an image from another site, stays as it is and is listed in the build report.",
+      },
+    ],
+    link: {
+      text: "Read about pictures other plugins draw",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#pictures-other-plugins-draw",
+    },
+  },
+  {
     version: "0.4.4",
     title: "Move between sites in a preview",
     lede: "With added folders, a preview now links every site from the top of its file tree, so you can check them all from one place.",

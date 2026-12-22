@@ -91,6 +91,18 @@ short stops the publish rather than going out incomplete. The message names
 each page and why. A view with no rows is published as "No results.", not
 as an empty frame, and a view type the site cannot show says so in its place.
 
+## Pictures other plugins draw
+
+Some plugins draw their output into a canvas rather than writing it as
+markup: a frame embedded from a design, a chart. A canvas keeps its pixels
+out of the page's HTML, so on its own it would publish as an empty box.
+Each one that has something drawn on it is saved as a PNG while the note is
+rendered, published with the site and shown at the size it had in the note,
+labelled with the embed's name. The file is named after its content, so a
+picture that did not change is not uploaded again. A canvas that cannot be
+read back, such as one that drew an image from another site, stays as it is
+and is listed in the build report.
+
 ## What decides whether a note is published
 
 Three settings, of three different shapes, because a vault that keeps
