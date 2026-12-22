@@ -1088,9 +1088,10 @@ body {
 
 /* An embedded picture is not a quotation. The rule above says "this came
    from somewhere else", which is right for a note and noise beside an
-   image. */
+   image -- including a picture a plugin drew, published as one. */
 .markdown-rendered .internal-embed.image-embed,
-.markdown-rendered .internal-embed.media-embed {
+.markdown-rendered .internal-embed.media-embed,
+.markdown-rendered .internal-embed:has(> .osp-canvas-image) {
   border-left: 0;
   padding-left: 0;
 }

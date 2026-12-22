@@ -239,7 +239,7 @@ function vaultBasePath(app: App): string | null {
 }
 
 /** A relative URL from one published path to another. */
-function relativeTo(fromUrl: string, toUrl: string): string {
+export function relativeTo(fromUrl: string, toUrl: string): string {
   const depth = fromUrl.split("/").length - 1;
   // An attachment is as free to be called "chart (final).png" as a note is.
   const encoded = encodeUrlPath(toUrl);

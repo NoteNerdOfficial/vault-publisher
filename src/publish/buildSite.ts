@@ -7,6 +7,7 @@ import { withDataviewRefreshSuspended } from "../render/dataviewRefresh";
 import { LinkResolver, LinkTarget, rewriteLinks } from "./links";
 import { ownerOf } from "./ownedElsewhere";
 import { armFrames, frameHtmlEmbeds } from "./htmlEmbed";
+import { captureCanvases } from "./canvasImages";
 import { hashContent } from "./incremental";
 
 /** Where the build writes each page's content fingerprint. */
@@ -1164,6 +1165,9 @@ export async function buildSite(
   // notes is uploaded once.
   const wantedAssets = new Map<string, TFile>();
   const oversizedAssets = new Map<string, string>();
+  // Pictures plugins drew into a canvas, by published path. Named by content,
+  // so the same picture on two pages is one file.
+  const generatedImages = new Map<string, ArrayBuffer>();
 
   const host = createRenderHost();
   // Built once: it resolves `.base` links and parses YAML for every note.
@@ -1247,6 +1251,15 @@ export async function buildSite(
               { want: (asset) => wantedAssets.set(asset.path, asset) },
               config.maxAssetBytes ?? DEFAULT_MAX_ASSET_BYTES,
             );
+            // After the assets, which would otherwise try to resolve the new
+            // image through its embed wrapper -- the design file, say -- and
+            // publish that instead.
+            const canvases = captureCanvases(container, url, {
+              want: (image) => generatedImages.set(image.path, image.content),
+            });
+            for (const reason of canvases.failed) {
+              skipped.push({ path: file.path, reason: `a drawn picture could not be read: ${reason}` });
+            }
             normalizeStaticPluginOutput(container);
             for (const item of assets.oversized) {
               oversizedAssets.set(item.path, item.reason);
@@ -1536,6 +1549,10 @@ export async function buildSite(
 
   // Media the pages referenced, read once each and carried as binary.
   let assetBytes = 0;
+  for (const [path, content] of generatedImages) {
+    assetBytes += content.byteLength;
+    files.push({ path, content });
+  }
   for (const [path, file] of wantedAssets) {
     try {
       const data = await app.vault.readBinary(file);
@@ -2005,7 +2022,7 @@ export async function buildSite(
       p.privacy.leaks.map((leak) => ({ ...leak, page: p.url })),
     ),
     customCss,
-    assetsPublished: wantedAssets.size,
+    assetsPublished: wantedAssets.size + generatedImages.size,
     assetBytes,
     assetsUnresolved: Array.from(
       new Set(pages.flatMap((p) => p.assets.unresolved)),
