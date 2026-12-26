@@ -1300,6 +1300,11 @@ export const CLIENT_SCRIPT = `(function () {
     var pointers = {};
     var pinch = null;
 
+    /* On the page at its normal size, one finger scrolls and a press does
+       nothing. */
+    function atRest() {
+      return !fullScreen && z.s === 1 && z.x === 0 && z.y === 0;
+    }
     function count() {
       var n = 0;
       for (var k in pointers) if (pointers.hasOwnProperty(k)) n++;
@@ -1319,14 +1324,16 @@ export const CLIENT_SCRIPT = `(function () {
 
     stage.addEventListener("pointerdown", function (event) {
       if (event.button !== 0 || event.target.closest(".osp-diagram-tools")) return;
+      var resting = atRest();
+      /* A mouse has no second finger to wait for, and let go outside the
+         stage it would never be heard from again. */
+      if (resting && event.pointerType !== "touch") return;
       pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
       var n = count();
-      if (n === 2) {
-        pinch = pair();
-      } else if (n === 1 && !fullScreen && z.s === 1 && z.x === 0 && z.y === 0) {
-        delete pointers[event.pointerId];
-        return;
-      }
+      if (n === 2) pinch = pair();
+      /* The first finger is remembered, as it may be half of a pinch, but
+         left to the browser, as it may be a scroll. */
+      else if (resting) return;
       if (stage.setPointerCapture) {
         try { stage.setPointerCapture(event.pointerId); } catch (e) {}
       }
@@ -1346,6 +1353,7 @@ export const CLIENT_SCRIPT = `(function () {
         pinch = next;
         return;
       }
+      if (atRest()) return;
       z.by(now.x - was.x, now.y - was.y);
     });
 
@@ -1357,6 +1365,14 @@ export const CLIENT_SCRIPT = `(function () {
     }
     stage.addEventListener("pointerup", release);
     stage.addEventListener("pointercancel", release);
+
+    /* Two fingers that drift as they pinch look like a scroll to the
+       browser, which would take the touch away part way through. */
+    function keepPinch(event) {
+      if (count() >= 2 && event.cancelable) event.preventDefault();
+    }
+    stage.addEventListener("touchstart", keepPinch, { passive: false });
+    stage.addEventListener("touchmove", keepPinch, { passive: false });
   }
 
   /* Gives a block its controls. The art is what moves: a diagram's SVG, or

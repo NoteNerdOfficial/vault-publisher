@@ -40,9 +40,9 @@ function press(key: string): void {
   document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
 }
 
-function pointer(type: string, target: Element, x: number, y: number, id = 1): void {
+function pointer(type: string, target: Element, x: number, y: number, id = 1, pointerType = "mouse"): void {
   target.dispatchEvent(
-    new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: id }),
+    new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, pointerId: id, pointerType }),
   );
 }
 
@@ -113,6 +113,41 @@ describe("a diagram on the page", () => {
     pointer("pointermove", diagram(), 40, 30);
     pointer("pointerup", diagram(), 40, 30);
     expect(canvas().style.transform).toBe("translate(30px, 20px) scale(1.25)");
+  });
+
+  const touchMove = () => {
+    const event = new Event("touchmove", { bubbles: true, cancelable: true });
+    diagram().dispatchEvent(event);
+    return event;
+  };
+
+  it("pinches from its normal size, and keeps the touch from the browser", () => {
+    pointer("pointerdown", diagram(), 0, 0, 1, "touch");
+    pointer("pointerdown", diagram(), 100, 0, 2, "touch");
+    expect(touchMove().defaultPrevented).toBe(true);
+    pointer("pointermove", diagram(), 200, 0, 2, "touch");
+    expect(canvas().style.transform).toContain("scale(2)");
+    pointer("pointerup", diagram(), 200, 0, 2, "touch");
+    pointer("pointerup", diagram(), 0, 0, 1, "touch");
+    expect(diagram().hasAttribute("data-osp-panning")).toBe(false);
+  });
+
+  it("leaves one finger to scroll the page, and forgets it when the browser takes it", () => {
+    pointer("pointerdown", diagram(), 0, 0, 1, "touch");
+    pointer("pointermove", diagram(), 0, 40, 1, "touch");
+    expect(touchMove().defaultPrevented).toBe(false);
+    pointer("pointercancel", diagram(), 0, 40, 1, "touch");
+    pointer("pointerdown", diagram(), 100, 0, 2, "touch");
+    pointer("pointermove", diagram(), 200, 0, 2, "touch");
+    pointer("pointerup", diagram(), 200, 0, 2, "touch");
+    expect(canvas().style.transform).toBe("");
+  });
+
+  it("does not remember a mouse press at its normal size", () => {
+    pointer("pointerdown", diagram(), 0, 0);
+    tap(act("zoomIn", diagram()));
+    pointer("pointermove", diagram(), 50, 50);
+    expect(canvas().style.transform).toBe("translate(0px, 0px) scale(1.25)");
   });
 });
 

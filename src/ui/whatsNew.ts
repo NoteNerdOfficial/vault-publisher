@@ -34,6 +34,10 @@ export const RELEASES: Release[] = [
         text: "Zoom in, zoom out, reset and full screen appear on hover. Ctrl or Cmd with the scroll wheel zooms in place, and a zoomed design can be dragged.",
       },
       {
+        title: "Pinch to zoom on touch screens",
+        text: "Two fingers now zoom a design or a diagram from its normal size. One finger still scrolls the page.",
+      },
+      {
         title: "Sharp enough to read",
         text: "A large design is saved at a higher resolution than it is shown at, up to 8192 pixels on its longest side. Expect a file of several megabytes for a large one.",
       },
