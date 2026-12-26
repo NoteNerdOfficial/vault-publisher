@@ -25,6 +25,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.6",
+    title: "Zoom and pan large designs",
+    lede: "A Design Canvas design that is much larger than the note, such as a user flow, can now be zoomed and dragged on the published page.",
+    points: [
+      {
+        title: "The same controls as diagrams",
+        text: "Zoom in, zoom out, reset and full screen appear on hover. Ctrl or Cmd with the scroll wheel zooms in place, and a zoomed design can be dragged.",
+      },
+      {
+        title: "Sharp enough to read",
+        text: "A large design is saved at a higher resolution than it is shown at, up to 8192 pixels on its longest side. Expect a file of several megabytes for a large one.",
+      },
+      {
+        title: "Everything else is as it was",
+        text: "Small designs, and embeds that play a prototype, publish as before, without the controls.",
+      },
+    ],
+    link: {
+      text: "Read about pictures other plugins draw",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#pictures-other-plugins-draw",
+    },
+  },
+  {
     version: "0.4.5",
     title: "Pictures other plugins draw now publish",
     lede: "A frame embedded from a design, a chart, or anything else a plugin draws into a canvas now appears on the published page instead of an empty box.",
