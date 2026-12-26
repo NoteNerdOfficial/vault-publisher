@@ -879,15 +879,29 @@ body {
  * The controls appear when a diagram is pointed at or focused, and stay
  * on a screen that cannot hover. A diagram at its normal size lets a touch
  * scroll the page; a zoomed one takes the touch for itself, to pan. */
-.markdown-rendered .mermaid[data-osp-diagram] {
+.markdown-rendered [data-osp-diagram] {
   position: relative;
   overflow: hidden;
   touch-action: pan-x pan-y;
 }
-.markdown-rendered .mermaid[data-osp-zoomed] { touch-action: none; cursor: grab; }
-.markdown-rendered .mermaid[data-osp-panning],
+.markdown-rendered [data-osp-zoomed] { touch-action: none; cursor: grab; }
+.markdown-rendered [data-osp-panning],
 .osp-diagram-stage[data-osp-panning] { cursor: grabbing; }
-.osp-diagram-canvas { transform-origin: 0 0; }
+.osp-diagram-canvas { display: block; transform-origin: 0 0; }
+
+/* A design shown smaller than it was drawn. A long flow is a thin strip at
+   the width of a column, so it gets a frame with room to look around in. */
+.markdown-rendered .internal-embed.osp-zoom-picture {
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 14rem;
+  border: 1px solid var(--osp-border);
+  border-radius: var(--osp-radius);
+}
+.osp-diagram-canvas > .osp-canvas-image { display: block; margin: 0; }
+.osp-zoom-picture > .osp-diagram-canvas { max-width: 100%; }
 
 .osp-diagram-tools {
   position: absolute;
@@ -903,9 +917,9 @@ body {
   transition: opacity 120ms ease;
   z-index: 1;
 }
-.markdown-rendered .mermaid[data-osp-diagram]:hover .osp-diagram-tools,
-.markdown-rendered .mermaid[data-osp-diagram]:focus-within .osp-diagram-tools,
-.markdown-rendered .mermaid[data-osp-zoomed] .osp-diagram-tools { opacity: 1; }
+.markdown-rendered [data-osp-diagram]:hover .osp-diagram-tools,
+.markdown-rendered [data-osp-diagram]:focus-within .osp-diagram-tools,
+.markdown-rendered [data-osp-zoomed] .osp-diagram-tools { opacity: 1; }
 @media (hover: none) {
   .osp-diagram-tools { opacity: 1; }
 }

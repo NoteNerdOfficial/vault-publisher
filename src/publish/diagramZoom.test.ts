@@ -20,6 +20,8 @@ beforeAll(() => {
     `<div class="mermaid" id="first"><svg id="mermaid-1" style="${SVG_STYLE}" viewBox="0 0 480 200"><g></g></svg></div>` +
     `<p>Between.</p>` +
     `<div class="mermaid" id="empty"></div>` +
+    `<span class="internal-embed dc-embed" id="flow"><img class="osp-canvas-image osp-zoomable" src="flow.png" alt="Checkout flow" width="700" height="90"></span>` +
+    `<span class="internal-embed dc-embed" id="small"><img class="osp-canvas-image" src="small.png" alt="Button" width="200" height="90"></span>` +
     `<button id="elsewhere" type="button">elsewhere</button>` +
     `</article>`;
   new Function(CLIENT_SCRIPT)();
@@ -186,5 +188,41 @@ describe("the full-screen view", () => {
     tap(act("close", viewer()!));
 
     expect(canvas().style.transform).toBe("translate(0px, 0px) scale(1.25)");
+  });
+});
+
+describe("a design drawn larger than it is shown", () => {
+  const flow = () => document.getElementById("flow") as HTMLElement;
+  const inner = () => flow().querySelector(".osp-diagram-canvas") as HTMLElement;
+
+  it("gets the same controls, named after the design", () => {
+    expect(inner().querySelector("img")).not.toBeNull();
+    expect(flow().querySelectorAll(".osp-diagram-btn")).toHaveLength(4);
+    expect(flow().querySelector(".osp-diagram-tools")!.getAttribute("aria-label")).toBe("Checkout flow");
+    expect(flow().querySelector("img")!.draggable).toBe(false);
+  });
+
+  it("leaves a picture shown at its own size alone", () => {
+    expect(document.getElementById("small")!.children).toHaveLength(1);
+  });
+
+  it("zooms and pans in place", () => {
+    tap(act("zoomIn", flow()));
+    pointer("pointerdown", flow(), 10, 10);
+    pointer("pointermove", flow(), 40, 30);
+    pointer("pointerup", flow(), 40, 30);
+    expect(inner().style.transform).toBe("translate(30px, 20px) scale(1.25)");
+    tap(act("reset", flow()));
+    expect(inner().style.transform).toBe("");
+  });
+
+  it("opens full screen and comes back as it was", () => {
+    tap(act("expand", flow()));
+    const viewer = document.querySelector(".osp-diagram-viewer")!;
+    expect(viewer.getAttribute("aria-label")).toBe("Checkout flow, full screen");
+    expect(viewer.querySelector("img.osp-zoomable")).not.toBeNull();
+    expect(viewer.querySelector(".mermaid")).toBeNull();
+    press("Escape");
+    expect(inner().querySelector("img")!.hasAttribute("style")).toBe(false);
   });
 });

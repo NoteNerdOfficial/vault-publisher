@@ -1,5 +1,6 @@
 import { relativeTo } from "./assets";
 import { hashContent } from "./incremental";
+import { SHOWN_HEIGHT, SHOWN_WIDTH, ZOOMABLE } from "../render/enlargeDesigns";
 
 /**
  * Pictures that plugins draw into a `<canvas>`.
@@ -85,6 +86,8 @@ export function captureCanvases(
     img.setAttribute("src", relativeTo(fromUrl, path));
     img.setAttribute("alt", describe(canvas));
     const { width, height } = shownSize(canvas);
+    // The site script gives these the controls a diagram has.
+    if (canvas.hasAttribute(ZOOMABLE)) img.classList.add("osp-zoomable");
     img.setAttribute("width", String(width));
     img.setAttribute("height", String(height));
     img.setAttribute("loading", "lazy");
@@ -125,8 +128,9 @@ function shownSize(canvas: HTMLCanvasElement): { width: number; height: number }
     const n = parseFloat(value);
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
-  let width = css(canvas.style.width) || canvas.clientWidth;
-  let height = css(canvas.style.height) || canvas.clientHeight;
+  // A design redrawn larger for zooming is still shown at the note's size.
+  let width = css(canvas.getAttribute(SHOWN_WIDTH) ?? "") || css(canvas.style.width) || canvas.clientWidth;
+  let height = css(canvas.getAttribute(SHOWN_HEIGHT) ?? "") || css(canvas.style.height) || canvas.clientHeight;
   if (!width || !height) {
     // Not laid out and not sized by style: assume the backing store is at
     // the screen's density, as a plugin that draws sharply sets it up.

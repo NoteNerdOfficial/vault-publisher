@@ -2,6 +2,7 @@ import { App, Component, MarkdownRenderer, TFile } from "obsidian";
 import { DEFAULT_SETTLE, SettleOptions, SettleResult, waitForSettle } from "./settle";
 import { NormalizeStats, normalizeParagraphNesting } from "../publish/normalize";
 import type { BasesStats } from "../publish/bases";
+import { enlargeDesigns } from "./enlargeDesigns";
 import { BasesCaptureResult, captureBasesInView } from "./basesCapture";
 
 /**
@@ -42,6 +43,11 @@ export interface RenderOptions {
    * decides how many rows a view has.
    */
   bases?: BasesStats;
+  /**
+   * Redraws design embeds that were shrunk to fit the note at a size a reader
+   * can zoom into. Only useful to a caller whose `transform` reads canvases.
+   */
+  enlargeDesigns?: boolean;
   /**
    * Rewrites the note's markdown before it is rendered. Used to point Bases
    * tables at the view type that reads every row; see
@@ -165,6 +171,10 @@ export async function renderMarkdownToHtml(
     }
 
     settle =await waitForSettle(container, { ...DEFAULT_SETTLE, ...options.settle });
+
+    // Last thing before the synchronous stretch that ends in serializing: an
+    // enlarged design shrinks back to the note a frame or two after this.
+    if (options.enlargeDesigns) await enlargeDesigns(container);
 
     // Must happen on the live tree, before innerHTML: once serialized, the
     // information about what belonged inside which paragraph is already gone.

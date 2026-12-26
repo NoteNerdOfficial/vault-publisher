@@ -103,6 +103,14 @@ picture that did not change is not uploaded again. A canvas that cannot be
 read back, such as one that drew an image from another site, stays as it is
 and is listed in the build report.
 
+A design embedded from Design Canvas that is much larger than the note, such
+as a user flow, is saved at a higher resolution than it is shown at, and the
+published page gives it the same zoom, pan and full screen controls as a
+[diagram](#reading-a-published-page). The picture is at most 8192 pixels on
+its longest side when it is enlarged, and 24 megapixels in all, so expect a
+file of several megabytes for a large one. An embed that plays a prototype is
+published as before, without the controls.
+
 ## What decides whether a note is published
 
 Three settings, of three different shapes, because a vault that keeps
@@ -190,7 +198,8 @@ and absent, rather than broken, with JavaScript off:
   change through the navigation; the reader's browser remembers what it saw
   last time and compares. Nothing about a reader leaves their browser, and a
   first visit marks nothing.
-- **Zooming diagrams.** A Mermaid diagram has zoom in, zoom out, reset and full
+- **Zooming diagrams and large designs.** A Mermaid diagram, or a design
+  embedded much smaller than it was drawn, has zoom in, zoom out, reset and full
   screen controls that appear on hover (and stay visible on touch screens).
   Ctrl or Cmd with the scroll wheel zooms in place, a zoomed diagram can be
   dragged, and two fingers pinch. Full screen fills the window, where the

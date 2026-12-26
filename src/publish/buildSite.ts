@@ -1202,6 +1202,7 @@ export async function buildSite(
         let assets = emptyAssetStats();
         const renderedNote = await renderFile(app, file, host, {
           bases,
+          enlargeDesigns: true,
           // Tables read from Bases' data get every row; without the API the
           // grid is read instead, which holds only what fits in the window.
           prepareMarkdown: basesCaptureAvailable()

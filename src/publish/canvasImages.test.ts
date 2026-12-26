@@ -52,6 +52,24 @@ describe("captureCanvases", () => {
     expect(img.getAttribute("alt")).toBe("App › Sign in");
   });
 
+  it("shows a design redrawn for zooming at the note's size, and marks it", () => {
+    const root = container();
+    const c = canvas(root, { width: 800, height: 400 });
+    c.style.width = "4000px";
+    c.style.height = "2000px";
+    c.setAttribute("data-osp-shown-width", "700");
+    c.setAttribute("data-osp-shown-height", "350");
+    c.setAttribute("data-osp-zoomable", "");
+    canvas(root);
+    captureCanvases(root, "page.html", { want: () => undefined });
+
+    const [large, plain] = Array.from(root.querySelectorAll("img"));
+    expect(large.getAttribute("width")).toBe("700");
+    expect(large.getAttribute("height")).toBe("350");
+    expect(large.className).toBe("osp-canvas-image osp-zoomable");
+    expect(plain.className).toBe("osp-canvas-image");
+  });
+
   it("names a picture by its content, so the same picture is one file", () => {
     const root = container();
     canvas(root);

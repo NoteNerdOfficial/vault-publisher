@@ -1182,7 +1182,9 @@ export const CLIENT_SCRIPT = `(function () {
   /* --- diagrams: zoom, pan and a full-screen view ------------------- *
      A Mermaid diagram publishes as a static SVG, and a large one shrinks
      to fit the column until its labels cannot be read. Each diagram gets
-     its own zoom controls, and a full-screen view for the big ones.
+     its own zoom controls, and a full-screen view for the big ones. So
+     does a design drawn larger than the page shows it, such as a user flow
+     (see canvasImages.ts), which publishes as a picture.
 
      On the page, zooming takes Ctrl or Cmd with the wheel -- which is also
      what a trackpad pinch sends -- so an ordinary scroll still scrolls the
@@ -1222,7 +1224,7 @@ export const CLIENT_SCRIPT = `(function () {
     return button;
   }
 
-  function diagramTools(names) {
+  function diagramTools(names, label) {
     var labels = {
       zoomIn: "Zoom in",
       zoomOut: "Zoom out",
@@ -1233,7 +1235,7 @@ export const CLIENT_SCRIPT = `(function () {
     var tools = document.createElement("div");
     tools.className = "osp-diagram-tools";
     tools.setAttribute("role", "toolbar");
-    tools.setAttribute("aria-label", "Diagram");
+    tools.setAttribute("aria-label", label);
     for (var i = 0; i < names.length; i++) tools.appendChild(diagramButton(names[i], labels[names[i]]));
     return tools;
   }
@@ -1241,7 +1243,7 @@ export const CLIENT_SCRIPT = `(function () {
   /* Scale and offset for one canvas, about its top-left corner. A point
      keeps its place under the cursor as the scale changes, which is what
      makes zooming feel like looking closer rather than being moved. */
-  function zoomer(stage, canvas, onChange) {
+  function zoomer(stage, canvas, max, onChange) {
     var z = { s: 1, x: 0, y: 0 };
     function paint() {
       canvas.style.transform = z.s === 1 && z.x === 0 && z.y === 0
@@ -1258,7 +1260,7 @@ export const CLIENT_SCRIPT = `(function () {
         clientX = box.left + box.width / 2;
         clientY = box.top + box.height / 2;
       }
-      var next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z.s * factor));
+      var next = Math.max(ZOOM_MIN, Math.min(max, z.s * factor));
       var k = next / z.s;
       var px = clientX - left;
       var py = clientY - top;
@@ -1357,23 +1359,37 @@ export const CLIENT_SCRIPT = `(function () {
     stage.addEventListener("pointercancel", release);
   }
 
+  /* Gives a block its controls. The art is what moves: a diagram's SVG, or
+     the picture of a design. */
+  function makeZoomable(diagram, art, label, max) {
+    var canvas = document.createElement("span");
+    canvas.className = "osp-diagram-canvas";
+    art.parentNode.insertBefore(canvas, art);
+    canvas.appendChild(art);
+    diagram.setAttribute("data-osp-diagram", "");
+    diagram.ospLabel = label;
+    diagram.appendChild(diagramTools(["zoomIn", "zoomOut", "reset", "expand"], label));
+    diagram.ospZoom = zoomer(diagram, canvas, max, function (z) {
+      if (z.s !== 1 || z.x !== 0 || z.y !== 0) diagram.setAttribute("data-osp-zoomed", "");
+      else diagram.removeAttribute("data-osp-zoomed");
+    });
+    gestures(diagram, diagram.ospZoom, false);
+  }
+
   var diagramList = document.querySelectorAll(".markdown-rendered .mermaid");
   for (var dg = 0; dg < diagramList.length; dg++) {
-    (function (diagram) {
-      var svg = diagram.querySelector("svg");
-      if (!svg) return;
-      var canvas = document.createElement("div");
-      canvas.className = "osp-diagram-canvas";
-      svg.parentNode.insertBefore(canvas, svg);
-      canvas.appendChild(svg);
-      diagram.setAttribute("data-osp-diagram", "");
-      diagram.appendChild(diagramTools(["zoomIn", "zoomOut", "reset", "expand"]));
-      diagram.ospZoom = zoomer(diagram, canvas, function (z) {
-        if (z.s !== 1 || z.x !== 0 || z.y !== 0) diagram.setAttribute("data-osp-zoomed", "");
-        else diagram.removeAttribute("data-osp-zoomed");
-      });
-      gestures(diagram, diagram.ospZoom, false);
-    })(diagramList[dg]);
+    var drawing = diagramList[dg].querySelector("svg");
+    if (drawing) makeZoomable(diagramList[dg], drawing, "Diagram", ZOOM_MAX);
+  }
+
+  var pictureList = document.querySelectorAll(".markdown-rendered img.osp-zoomable");
+  for (var pc = 0; pc < pictureList.length; pc++) {
+    var picture = pictureList[pc];
+    /* Otherwise a drag picks the picture up instead of panning it. */
+    picture.draggable = false;
+    picture.parentNode.classList.add("osp-zoom-picture");
+    /* A long flow is shown so small that eight times is not yet life size. */
+    makeZoomable(picture.parentNode, picture, picture.alt || "Design", ZOOM_MAX * 2);
   }
 
   var viewer = null;
@@ -1381,40 +1397,46 @@ export const CLIENT_SCRIPT = `(function () {
   /* Sizes the diagram to fill the full-screen view, keeping its shape. */
   function fitViewer() {
     if (!viewer) return;
-    var svg = viewer.svg;
-    var box = svg.viewBox && svg.viewBox.baseVal;
-    var w = box && box.width ? box.width : svg.getBoundingClientRect().width || 1;
-    var h = box && box.height ? box.height : svg.getBoundingClientRect().height || 1;
+    var art = viewer.art;
+    var box = art.viewBox && art.viewBox.baseVal;
+    var w = box && box.width ? box.width : +art.getAttribute("width");
+    var h = box && box.height ? box.height : +art.getAttribute("height");
+    if (!(w > 0) || !(h > 0)) {
+      /* Measured without the zoom, which would otherwise be counted twice. */
+      var rect = art.getBoundingClientRect();
+      w = rect.width / viewer.z.s || 1;
+      h = rect.height / viewer.z.s || 1;
+    }
     var stage = viewer.stage.getBoundingClientRect();
     var room = Math.min((stage.width - 64) / w, (stage.height - 64) / h);
     if (!(room > 0)) room = 1;
-    svg.style.maxWidth = "none";
-    svg.style.width = Math.round(w * room) + "px";
-    svg.style.height = Math.round(h * room) + "px";
+    art.style.maxWidth = "none";
+    art.style.width = Math.round(w * room) + "px";
+    art.style.height = Math.round(h * room) + "px";
   }
 
   function openViewer(diagram) {
     if (viewer) return;
     var canvas = diagram.querySelector(".osp-diagram-canvas");
-    var svg = canvas && canvas.querySelector("svg");
-    if (!svg) return;
+    var art = canvas && canvas.firstElementChild;
+    if (!art) return;
 
     var shell = document.createElement("div");
     shell.className = "osp-diagram-viewer";
     shell.setAttribute("role", "dialog");
     shell.setAttribute("aria-modal", "true");
-    shell.setAttribute("aria-label", "Diagram, full screen");
+    shell.setAttribute("aria-label", diagram.ospLabel + ", full screen");
     /* The page's diagram rules are written against an article, so the view
        carries the same classes and the diagram keeps its colours. */
     var stage = document.createElement("div");
     stage.className = "osp-diagram-stage markdown-rendered";
     var holder = document.createElement("div");
-    holder.className = "mermaid";
+    if (diagram.classList.contains("mermaid")) holder.className = "mermaid";
     var inner = document.createElement("div");
     inner.className = "osp-diagram-canvas";
     holder.appendChild(inner);
     stage.appendChild(holder);
-    var tools = diagramTools(["zoomIn", "zoomOut", "reset", "close"]);
+    var tools = diagramTools(["zoomIn", "zoomOut", "reset", "close"], diagram.ospLabel);
     shell.appendChild(stage);
     shell.appendChild(tools);
 
@@ -1424,16 +1446,16 @@ export const CLIENT_SCRIPT = `(function () {
     viewer = {
       shell: shell,
       stage: stage,
-      svg: svg,
+      art: art,
       home: canvas,
-      style: svg.getAttribute("style"),
+      style: art.getAttribute("style"),
       back: document.activeElement,
       z: null
     };
-    inner.appendChild(svg);
+    inner.appendChild(art);
     document.body.appendChild(shell);
     root.setAttribute("data-osp-viewing", "");
-    viewer.z = zoomer(stage, inner);
+    viewer.z = zoomer(stage, inner, diagram.classList.contains("mermaid") ? ZOOM_MAX : ZOOM_MAX * 2);
     gestures(stage, viewer.z, true);
     fitViewer();
     var close = tools.querySelector('[data-osp-diagram-act="close"]');
@@ -1444,9 +1466,9 @@ export const CLIENT_SCRIPT = `(function () {
     if (!viewer) return;
     var v = viewer;
     viewer = null;
-    if (v.style === null) v.svg.removeAttribute("style");
-    else v.svg.setAttribute("style", v.style);
-    v.home.appendChild(v.svg);
+    if (v.style === null) v.art.removeAttribute("style");
+    else v.art.setAttribute("style", v.style);
+    v.home.appendChild(v.art);
     v.home.style.height = "";
     if (v.shell.parentNode) v.shell.parentNode.removeChild(v.shell);
     root.removeAttribute("data-osp-viewing");
