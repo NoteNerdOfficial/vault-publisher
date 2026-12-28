@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  SHARED_MARKER,
   applyShared,
   commentFromIssue,
   readSharedMarker,
@@ -120,5 +121,16 @@ describe("applyShared", () => {
     const raw = JSON.stringify({ version: 11, site: "S", comments: [], withdrawn: [], extra: 1 });
     const next = JSON.parse(applyShared(raw, [commentFromIssue(issue(), "a", "b", {})!])!);
     expect(next.extra).toBe(1);
+  });
+});
+
+describe("a pin on a zoomed design", () => {
+  it("keeps how closely it was being looked at, and ignores nonsense", () => {
+    const body = (look: unknown) =>
+      `Text\n\n---\n<!-- ${SHARED_MARKER} ${JSON.stringify({ v: 1, id: "a", page: "p.html", look })} -->`;
+    const read = (look: unknown) => commentFromIssue({ number: 1, body: body(look) }, "a", "b", {})!;
+    expect(read(0.25).look).toBe(0.25);
+    expect("look" in read(7)).toBe(false);
+    expect("look" in read(undefined)).toBe(false);
   });
 });

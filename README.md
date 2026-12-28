@@ -586,6 +586,16 @@ one marked resolved, and an open pin showing the block it is about, the
 comment, a reply box, a Resolve and next button, and the issue it was filed
 as.](media/review-overlay.png)
 
+**A pin on a design stays on the design.** A Design Canvas embed publishes as
+a picture, and a pin on it is kept as a place on that picture, so it follows
+as the design is zoomed, dragged or opened full screen, and lands on the same
+spot in someone else's window. A pin on a part that is out of view is hidden
+until that part is back. Clicking a comment in the panel zooms to what its
+author was looking at. The pin belongs to the embed, not to one version of
+the picture: change the design and the comment keeps its place on it, though
+something else may be there now. Rename the design, or the page or frame the
+embed shows, and its comments are listed as having lost their anchor.
+
 **On a prototype, pins follow what the app is doing.** A comment left inside
 a dialog, a bottom sheet, a drawer or a popup belongs to it: the pin moves
 with it as it slides in, and is drawn only while it is open, whether the app

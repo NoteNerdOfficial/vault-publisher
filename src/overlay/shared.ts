@@ -57,6 +57,7 @@ export interface SharedPin {
   fview?: string;
   rx?: number | null;
   ry?: number | null;
+  look?: number;
   cx?: number | null;
   cy?: number | null;
   fx?: number | null;
@@ -209,6 +210,7 @@ export function commentFromIssue(
     ry: pin.ry ?? null,
     cx: pin.cx ?? null,
     cy: pin.cy ?? null,
+    ...(typeof pin.look === "number" && pin.look > 0 && pin.look < 1 ? { look: pin.look } : {}),
     author: issue.user?.login || "Anonymous",
     text: sharedText(issue.body, issue.title ?? ""),
     createdAt: issue.created_at ?? "",

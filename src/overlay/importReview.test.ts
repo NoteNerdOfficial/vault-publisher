@@ -563,3 +563,13 @@ describe("a comment that has been filed as an issue", () => {
     expect(note).not.toContain("](");
   });
 });
+
+describe("a pin on a zoomed design", () => {
+  it("comes through an import, and a bad value does not", () => {
+    const look = (value: unknown) =>
+      parseExport(JSON.stringify({ comments: [{ sourcePath: "p.html", text: "Hi", look: value }] })).comments[0].look;
+    expect(look(0.25)).toBe(0.25);
+    expect(look("close")).toBeUndefined();
+    expect(look(undefined)).toBeUndefined();
+  });
+});

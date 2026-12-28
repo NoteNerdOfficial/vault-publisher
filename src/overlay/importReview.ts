@@ -142,6 +142,8 @@ function readComment(value: unknown, index: number): OverlayComment {
     ry: typeof row.ry === "number" ? row.ry : null,
     cx: typeof row.cx === "number" ? row.cx : null,
     cy: typeof row.cy === "number" ? row.cy : null,
+    // How closely a design was being looked at. Kept absent when it is.
+    ...(typeof row.look === "number" && row.look > 0 && row.look < 1 ? { look: row.look } : {}),
     // On a screen inside a frame, and which screen. Absent on everything
     // else, and kept absent rather than set to null so a review that never
     // had a frame reads back exactly as it was written.

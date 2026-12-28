@@ -131,7 +131,8 @@ export interface OverlayComment {
   sourcePath: string;
   /**
    * `data-osp-block` of the block the pin was dropped on, or null for a pin
-   * dropped where no block covers the point.
+   * dropped where no block covers the point. A published design is a block
+   * too, known by its name; `blockText` is then that name.
    */
   block: string | null;
   /** Opening of the block's text, for context once the anchor is gone. */
@@ -205,6 +206,16 @@ export interface OverlayComment {
   /** The same point as a fraction of the block's box, or null without one. */
   rx: number | null;
   ry: number | null;
+  /**
+   * For a pin on a zoomed design: how much of the design was in view when it
+   * was dropped, from 0 to 1. Opening the comment zooms to as much of it, so
+   * whoever reads it sees what its author was looking at. A share rather than
+   * a scale, so it means the same in any window and in full screen. Absent
+   * when the whole design was showing, and on every other kind of pin. A
+   * reader that does not know it only opens the comment unzoomed, so it did
+   * not need a new schema version.
+   */
+  look?: number;
   /**
    * And as a fraction of the context's box, or null without one.
    *

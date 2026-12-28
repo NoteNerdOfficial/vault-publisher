@@ -142,3 +142,37 @@ describe("stampBlockIds", () => {
     expect(ids(root)).toEqual(first);
   });
 });
+
+describe("pictures drawn by other plugins", () => {
+  const design = (alt: string, src = "a.png") => `<p><span><img class="osp-canvas-image" src="${src}" alt="${alt}"></span></p>`;
+  const ids = (html: string) => {
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    stampBlockIds(root);
+    return Array.from(root.querySelectorAll("img")).map((img) => img.getAttribute(BLOCK_ATTRIBUTE));
+  };
+
+  it("are known by name, so a redrawn design keeps its comments", () => {
+    const [before] = ids(design("App › Checkout", "a.png"));
+    expect(before).toBeTruthy();
+    expect(ids(design("App › Checkout", "b.png"))).toEqual([before]);
+    expect(ids(design("App › Home"))).not.toEqual([before]);
+    expect(ids(design("App › Checkout") + design("App › Checkout"))).toEqual([before, `${before}-1`]);
+  });
+
+  it("are left alone without a name, as is any other picture", () => {
+    expect(ids(design(""))).toEqual([null]);
+    expect(ids(`<img src="photo.png" alt="A photo">`)).toEqual([null]);
+  });
+
+  it("do not change the id of any text around them", () => {
+    const text = (html: string) => {
+      const root = document.createElement("div");
+      root.innerHTML = html;
+      stampBlockIds(root);
+      return Array.from(root.querySelectorAll("li, p")).map((e) => e.getAttribute(BLOCK_ATTRIBUTE));
+    };
+    const list = (img: string) => `<ul><li>See ${img}</li><li>Next</li></ul><p>After</p>`;
+    expect(text(list(`<img class="osp-canvas-image" alt="App">`))).toEqual(text(list("")));
+  });
+});

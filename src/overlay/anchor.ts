@@ -45,6 +45,18 @@ export const BLOCK_ATTRIBUTE = "data-osp-block";
 export const BLOCK_SELECTOR =
   "p, h1, h2, h3, h4, h5, h6, li, blockquote, table, figure, pre, .callout";
 
+/**
+ * Pictures a comment may anchor to: a design or a chart another plugin drew,
+ * published as an image (see `canvasImages.ts`).
+ *
+ * A picture has no words to hash, so its id comes from its name, which is the
+ * embed's own: the file, and the page or frame in it. Not from its pixels,
+ * which change with every edit to the design and would lose its comments each
+ * time. One without a name is left unstamped, since nothing would tell it
+ * from another.
+ */
+export const PICTURE_SELECTOR = "img.osp-canvas-image[alt]";
+
 /** Collapses whitespace so re-wrapping the source does not move an anchor. */
 export function normalizeBlockText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
@@ -98,8 +110,10 @@ export function stampBlockIds(root: HTMLElement): number {
   const seen = new Map<string, number>();
   let stamped = 0;
 
-  for (const el of Array.from(root.querySelectorAll(BLOCK_SELECTOR))) {
-    const text = normalizeBlockText(el.textContent ?? "");
+  for (const el of Array.from(root.querySelectorAll(`${BLOCK_SELECTOR}, ${PICTURE_SELECTOR}`))) {
+    const text = normalizeBlockText(
+      (el.matches(PICTURE_SELECTOR) ? el.getAttribute("alt") : el.textContent) ?? "",
+    );
     if (!text) continue;
 
     const base = blockId(el.tagName, text);

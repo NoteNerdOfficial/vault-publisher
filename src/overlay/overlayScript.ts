@@ -2151,6 +2151,8 @@ export const OVERLAY_SCRIPT = `(function () {
       delete row.fx;
       delete row.fy;
     }
+    // How closely a zoomed design was being looked at.
+    if (!(typeof row.look === "number" && row.look > 0 && row.look < 1)) delete row.look;
     if (row.pending !== true) delete row.pending;
     if (row.awaitingSignin !== true) delete row.awaitingSignin;
     if (!Array.isArray(row.reveal)) delete row.reveal;
@@ -3829,6 +3831,51 @@ export const OVERLAY_SCRIPT = `(function () {
     return nearestBlock(hitAt(clientX, clientY));
   }
 
+  /* --- designs that can be zoomed ------------------------------------ */
+
+  /*
+   * A published design is a picture stamped like any block, so a pin on it
+   * is a fraction across the picture and follows it as it is zoomed, panned
+   * or opened full screen. What is here is the rest: what is on screen while
+   * the full-screen view is up, and getting back to what a comment is about.
+   * The zooming itself is the site's own script, which leaves its controls
+   * on the element as \`ospZoom\` and says \`osp-zoom\` when it moves.
+   */
+  function isPicture(node) {
+    return !!node && node.tagName === "IMG";
+  }
+
+  /* The zoom of the design a block is in, on the page or full screen. */
+  function zoomOn(node) {
+    var stage = node && node.closest ? node.closest("[data-osp-diagram], .osp-diagram-viewer") : null;
+    return stage && stage.ospZoom ? stage.ospZoom : null;
+  }
+
+  /* Whether a block is on the page underneath the full-screen view. */
+  function underViewer(node) {
+    var viewer = document.querySelector(".osp-diagram-viewer");
+    return !!viewer && node.ownerDocument === document && !viewer.contains(node);
+  }
+
+  /* How much of a design was in view, or null for all of it or near enough. */
+  function lookAt(node) {
+    var z = isPicture(node) ? zoomOn(node) : null;
+    var part = z && z.part ? z.part() : 1;
+    return part < 0.95 ? Math.round(part * 1000) / 1000 : null;
+  }
+
+  /*
+   * Shows the part of the design a comment is about, as closely as its
+   * author was looking. One left on the whole design only moves it when the
+   * pin is out of sight.
+   */
+  function showOnPicture(comment, target) {
+    var z = zoomOn(target);
+    if (!z || !z.show) return;
+    if (!comment.look && spot(comment)) return;
+    z.show(comment.rx || 0, comment.ry || 0, comment.look || 1);
+  }
+
   /* --- the block under the cursor ----------------------------------- */
 
   /*
@@ -3851,6 +3898,16 @@ export const OVERLAY_SCRIPT = `(function () {
     }
     var base = host.getBoundingClientRect();
     var box = topRect(target);
+    // A zoomed design reaches past the frame it is seen through.
+    var seen = isPicture(target) ? clipOf(target) : null;
+    if (seen) {
+      box.left = Math.max(box.left, seen.left);
+      box.top = Math.max(box.top, seen.top);
+      box.right = Math.min(box.right, seen.right);
+      box.bottom = Math.min(box.bottom, seen.bottom);
+      box.width = Math.max(0, box.right - box.left);
+      box.height = Math.max(0, box.bottom - box.top);
+    }
     // The measured box is kept exactly, since it is what the next mouse move
     // is tested against. What is drawn is 3px wider all round: an outline
     // hugging the glyphs reads as an error state rather than as a target.
@@ -3929,6 +3986,9 @@ export const OVERLAY_SCRIPT = `(function () {
      * lists it, under its own page.
      */
     if (target && !showing(target)) return null;
+
+    // On the page behind a design that is open full screen.
+    if (target && underViewer(target)) return null;
 
     /*
      * A block that holds the context rather than sitting inside it: a pin
@@ -5594,8 +5654,22 @@ export const OVERLAY_SCRIPT = `(function () {
         renderPins();
       }
     }
+    var about = anchorFor(comment);
+    var full = false;
+    if (about && underViewer(about)) {
+      var shut = document.querySelector('.osp-diagram-viewer [data-osp-diagram-act="close"]');
+      if (shut) shut.click();
+      renderPins();
+    }
+    if (isPicture(about)) {
+      showOnPicture(comment, about);
+      full = !!about.closest(".osp-diagram-viewer");
+      renderPins();
+    }
     var pin = pins.querySelector('[data-comment="' + comment.id + '"]');
     if (!pin || !pin.scrollIntoView) return false;
+    // Already in the middle of the window, and the page under it stays put.
+    if (full) return true;
     pin.scrollIntoView({ behavior: moving() ? "smooth" : "auto", block: "center" });
     return true;
   }
@@ -6256,6 +6330,7 @@ export const OVERLAY_SCRIPT = `(function () {
         reveal: null,
         opener: null,
         trail: null,
+        look: null,
       };
 
       /*
@@ -6309,7 +6384,8 @@ export const OVERLAY_SCRIPT = `(function () {
         // stored offset would put it past the end of a shorter line.
         point.rx = box.width ? (clientX - box.left) / box.width : 0;
         point.ry = box.height ? (clientY - box.top) / box.height : 0;
-        point.text = clip(target.textContent);
+        point.text = clip(isPicture(target) ? target.getAttribute("alt") || "" : target.textContent);
+        point.look = lookAt(target);
         // Held so the outline can stay on this block while the comment is
         // written, and so it can be re-measured if the page reflows.
         point.node = target;
@@ -6398,6 +6474,8 @@ export const OVERLAY_SCRIPT = `(function () {
       y: point.y,
       rx: point.rx,
       ry: point.ry,
+      // Only on a zoomed design, so every other comment stores as before.
+      look: point.look || undefined,
       cx: point.cx,
       cy: point.cy,
       author: author || "Anonymous",
@@ -7260,6 +7338,8 @@ export const OVERLAY_SCRIPT = `(function () {
   // the document, so they are already scroll-invariant. Reflow is what moves
   // a block relative to the page.
   window.addEventListener("resize", reposition, { passive: true });
+  // A design zoomed, panned, or opened or closed full screen.
+  document.addEventListener("osp-zoom", reposition);
 
   /*
    * Except for the pins that are not scroll-invariant, which is the ones
@@ -7786,6 +7866,7 @@ export const OVERLAY_SCRIPT = `(function () {
       ry: typeof pin.ry === "number" ? pin.ry : null,
       cx: typeof pin.cx === "number" ? pin.cx : null,
       cy: typeof pin.cy === "number" ? pin.cy : null,
+      look: pin.look,
       author: issue.user && issue.user.login ? issue.user.login : "Anonymous",
       text: markerText(issue.body, issue.title),
       createdAt: issue.created_at || "",
@@ -7973,7 +8054,7 @@ export const OVERLAY_SCRIPT = `(function () {
     var pin = { v: 1, id: comment.id, page: comment.page || SOURCE_PATH };
     var fields = [
       "block", "blockText", "route", "view", "context", "frame", "froute", "fview",
-      "rx", "ry", "cx", "cy", "fx", "fy", "x", "y", "priority",
+      "rx", "ry", "look", "cx", "cy", "fx", "fy", "x", "y", "priority",
     ];
     for (var i = 0; i < fields.length; i++) {
       var value = comment[fields[i]];

@@ -260,4 +260,46 @@ describe("a design drawn larger than it is shown", () => {
     press("Escape");
     expect(inner().querySelector("img")!.hasAttribute("style")).toBe(false);
   });
+
+  it("goes to a point with the same share of the design in view", () => {
+    const at = (el: Element, left: number, top: number, width: number, height: number) => {
+      el.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+    };
+    at(flow(), 0, 0, 700, 90);
+    at(inner(), 0, 0, 700, 90);
+    at(flow().querySelector("img")!, 0, 0, 700, 90);
+    const zoom = (flow() as unknown as { ospZoom: { s: number; show(x: number, y: number, part: number): void; part(): number } }).ospZoom;
+    expect(zoom.part()).toBe(1);
+    let said = 0;
+    const heard = () => said++;
+    document.addEventListener("osp-zoom", heard);
+    zoom.show(0.5, 0.5, 0.25);
+    expect(inner().style.transform).toBe("translate(-1050px, -135px) scale(4)");
+    // At a corner it stops at the edge rather than showing a gap.
+    zoom.show(0, 0, 0.25);
+    expect(inner().style.transform).toBe("translate(0px, 0px) scale(4)");
+    zoom.show(0.5, 0.5, 1);
+    expect(inner().style.transform).toBe("");
+    expect(said).toBeGreaterThan(0);
+    document.removeEventListener("osp-zoom", heard);
+  });
+
+  it("leaves the keys of a comment being typed over it alone", () => {
+    const host = document.createElement("div");
+    host.id = "osp-overlay-host";
+    const field = document.createElement("textarea");
+    host.attachShadow({ mode: "open" }).appendChild(field);
+    document.body.appendChild(host);
+    tap(act("expand", flow()));
+    const type = (key: string) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true });
+      field.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(["0", "-", "+", "Tab", "Escape"].map(type)).toEqual([false, false, false, false, false]);
+    expect(document.querySelector(".osp-diagram-viewer")).not.toBeNull();
+    press("Escape");
+    expect(document.querySelector(".osp-diagram-viewer")).toBeNull();
+    host.remove();
+  });
 });

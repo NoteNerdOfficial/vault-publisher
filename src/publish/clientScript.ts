@@ -1240,6 +1240,11 @@ export const CLIENT_SCRIPT = `(function () {
     return tools;
   }
 
+  /* Says that what a design shows has changed, for pins that sit on it. */
+  function moved() {
+    document.dispatchEvent(new CustomEvent("osp-zoom"));
+  }
+
   /* Scale and offset for one canvas, about its top-left corner. A point
      keeps its place under the cursor as the scale changes, which is what
      makes zooming feel like looking closer rather than being moved. */
@@ -1250,7 +1255,43 @@ export const CLIENT_SCRIPT = `(function () {
         ? ""
         : "translate(" + z.x + "px, " + z.y + "px) scale(" + z.s + ")";
       if (onChange) onChange(z);
+      moved();
     }
+    /* How much of the art is in view, up to 1 for all of it. A share means
+       the same in any window, where a scale does not. */
+    z.part = function () {
+      var art = canvas.firstElementChild;
+      if (!art) return 1;
+      var a = art.getBoundingClientRect();
+      var box = stage.getBoundingClientRect();
+      if (!(a.width > 0) || !(a.height > 0)) return 1;
+      return Math.min(1, box.width / a.width, box.height / a.height);
+    };
+    /* Brings a point of the art, given as fractions of it, to the middle
+       with that much of the art in view, without leaving a gap at an edge. */
+    z.show = function (fx, fy, part) {
+      z.reset();
+      var art = canvas.firstElementChild;
+      if (!art || !(part > 0) || part >= 1) return;
+      var a = art.getBoundingClientRect();
+      var c = canvas.getBoundingClientRect();
+      var box = stage.getBoundingClientRect();
+      if (!(a.width > 0) || !(a.height > 0)) return;
+      var s = Math.max(1, Math.min(max, Math.min(box.width / a.width, box.height / a.height) / part));
+      if (s === 1) return;
+      /* The offsets are in the page's own pixels, which a zoomed page shows larger. */
+      var k = canvas.offsetWidth ? c.width / canvas.offsetWidth : 1;
+      function place(start, size, at, artStart, artSize, from) {
+        var full = artSize * s;
+        var edge = start + size / 2 - at * full;
+        edge = full <= size ? start + (size - full) / 2 : Math.max(start + size - full, Math.min(start, edge));
+        return (edge - from - (artStart - from) * s) / k;
+      }
+      z.x = place(box.left, box.width, fx, a.left, a.width, c.left);
+      z.y = place(box.top, box.height, fy, a.top, a.height, c.top);
+      z.s = s;
+      paint();
+    };
     z.at = function (factor, clientX, clientY) {
       var rect = canvas.getBoundingClientRect();
       var left = rect.left - z.x;
@@ -1429,6 +1470,7 @@ export const CLIENT_SCRIPT = `(function () {
     art.style.maxWidth = "none";
     art.style.width = Math.round(w * room) + "px";
     art.style.height = Math.round(h * room) + "px";
+    moved();
   }
 
   function openViewer(diagram) {
@@ -1472,6 +1514,8 @@ export const CLIENT_SCRIPT = `(function () {
     document.body.appendChild(shell);
     root.setAttribute("data-osp-viewing", "");
     viewer.z = zoomer(stage, inner, diagram.classList.contains("mermaid") ? ZOOM_MAX : ZOOM_MAX * 2);
+    /* Where the review overlay looks for it, as on the page. */
+    shell.ospZoom = viewer.z;
     gestures(stage, viewer.z, true);
     fitViewer();
     var close = tools.querySelector('[data-osp-diagram-act="close"]');
@@ -1488,6 +1532,7 @@ export const CLIENT_SCRIPT = `(function () {
     v.home.style.height = "";
     if (v.shell.parentNode) v.shell.parentNode.removeChild(v.shell);
     root.removeAttribute("data-osp-viewing");
+    moved();
     if (v.back && v.back.focus) v.back.focus();
   }
 
@@ -1516,8 +1561,16 @@ export const CLIENT_SCRIPT = `(function () {
     else if (act === "reset") z.reset();
   });
 
+  /* Keys meant for the review overlay over the view: a comment being typed,
+     and moving between its own controls. */
+  function forOverlay(event) {
+    if (!event.target || event.target.id !== "osp-overlay-host") return false;
+    var at = event.composedPath ? event.composedPath()[0] : null;
+    return event.key === "Tab" || !!(at && /^(INPUT|TEXTAREA)$/.test(at.tagName));
+  }
+
   document.addEventListener("keydown", function (event) {
-    if (!viewer) return;
+    if (!viewer || forOverlay(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       closeViewer();

@@ -5456,3 +5456,69 @@ describe("copying a link to a comment", () => {
     expect(shadow.querySelector("[data-copy-link]")).toBeNull();
   });
 });
+
+describe("a pin on a published design", () => {
+  type Zoom = { part(): number; show: (x: number, y: number, part: number) => void };
+
+  function mountDesign(zoom: Partial<Zoom> = {}): HTMLImageElement {
+    mountPage();
+    const p = document.createElement("p");
+    p.innerHTML = `<span data-osp-diagram><img class="osp-canvas-image osp-zoomable" alt="App › Checkout"></span>`;
+    document.querySelector("article")!.appendChild(p);
+    stampBlockIds(document.body);
+    Object.assign(p.querySelector("span")!, { ospZoom: { part: () => 1, show: () => undefined, ...zoom } });
+    document.elementFromPoint = () => document.querySelector("img");
+    return boxed("img", { left: 100, top: 100, width: 400, height: 200, right: 500, bottom: 300 }) as HTMLImageElement;
+  }
+  const pinAt = (shadow: ShadowRoot) => {
+    const pin = shadow.querySelector(".co-pin") as HTMLElement | null;
+    return pin && [pin.style.left, pin.style.top];
+  };
+
+  it("is kept as a place on the design, under its name", () => {
+    mountDesign();
+    const shadow = run();
+    leaveComment(shadow, { x: 200, y: 150 }, "Here");
+    const [made] = stored();
+    expect(made).toMatchObject({ rx: 0.25, ry: 0.25, blockText: "App › Checkout" });
+    expect(made.block).toBe(document.querySelector("img")!.getAttribute("data-osp-block"));
+    expect("look" in made).toBe(false);
+  });
+
+  it("follows the design as it is zoomed", async () => {
+    mountDesign();
+    const shadow = run();
+    leaveComment(shadow, { x: 200, y: 150 }, "Here");
+    boxed("img", { left: 0, top: 0, width: 800, height: 400, right: 800, bottom: 400 });
+    document.dispatchEvent(new CustomEvent("osp-zoom"));
+    await new Promise((done) => window.requestAnimationFrame(() => done(null)));
+    expect(pinAt(shadow)).toEqual(["200px", "100px"]);
+  });
+
+  it("remembers how closely it was looked at, and goes back to it", () => {
+    const shown: number[][] = [];
+    mountDesign({ part: () => 0.25, show: (...at) => void shown.push(at) });
+    const shadow = run();
+    leaveComment(shadow, { x: 200, y: 150 }, "Close up");
+    expect(stored()[0].look).toBe(0.25);
+    mode(shadow, "review");
+    click(shadow.querySelector(".co-row"));
+    expect(shown[0]).toEqual([0.25, 0.25, 0.25]);
+  });
+
+  it("hides the page's own pins behind a design open full screen", async () => {
+    mountDesign();
+    localStorage.setItem(
+      STORE_KEY,
+      JSON.stringify([row({ block: document.querySelector("article p")!.getAttribute("data-osp-block"), rx: 0, ry: 0 })]),
+    );
+    const shadow = run();
+    expect(pinAt(shadow)).not.toBeNull();
+    const viewer = document.createElement("div");
+    viewer.className = "osp-diagram-viewer";
+    document.body.appendChild(viewer);
+    document.dispatchEvent(new CustomEvent("osp-zoom"));
+    await new Promise((done) => window.requestAnimationFrame(() => done(null)));
+    expect(pinAt(shadow)).toBeNull();
+  });
+});
