@@ -25,6 +25,33 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.7",
+    title: "Comments stay put on designs",
+    lede: "A comment on a published design now stays on the spot it was left on, however the design is zoomed.",
+    points: [
+      {
+        title: "Pins follow the design",
+        text: "Zoom in, drag or open a design full screen and its pins move with it. They land on the same spot for someone who imports your comments, whatever size their window is.",
+      },
+      {
+        title: "See what the reviewer saw",
+        text: "Click a comment in the review panel and the design zooms to the part its author was looking at.",
+      },
+      {
+        title: "Edit the design, keep the comments",
+        text: "Comments keep their places when the design changes. Rename the design, or the page or frame shown, and they are listed as having lost theirs.",
+      },
+      {
+        title: "Older comments stay as they are",
+        text: "Comments already left on a design were saved as a spot on the page, so they do not follow it.",
+      },
+    ],
+    link: {
+      text: "Read about reviewing a site",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#reviewing-a-built-site",
+    },
+  },
+  {
     version: "0.4.6",
     title: "Zoom and pan large designs",
     lede: "A Design Canvas design that is much larger than the note, such as a user flow, can now be zoomed and dragged on the published page.",
