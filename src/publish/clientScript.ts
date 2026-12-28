@@ -1240,6 +1240,142 @@ export const CLIENT_SCRIPT = `(function () {
     return tools;
   }
 
+  /* --- the tiles of a very large design ----------------------------- *
+     One picture cannot hold a very large design at life size, so it comes
+     with tiles that can (see designTiles.ts). They go over the picture, only
+     where it is being looked at more closely than it was drawn. The picture
+     stays underneath and takes every click, so a comment sits on it as it
+     would on any other. */
+  var TILES_KEPT = 24;
+  var saving = !!(navigator.connection && navigator.connection.saveData);
+
+  function tilesFor(art) {
+    if (art.ospTiles === undefined) {
+      var info = null;
+      try {
+        info = JSON.parse(art.getAttribute("data-osp-tiles") || "null");
+      } catch (e) {}
+      art.ospTiles = info && info.files ? { info: info, layer: null, shown: {} } : null;
+    }
+    return art.ospTiles;
+  }
+
+  /* How far a design zooms before it is half as large again as life. */
+  function lifeSize(art) {
+    var tiles = tilesFor(art);
+    return tiles && art.offsetWidth ? (tiles.info.life * 1.5) / art.offsetWidth : 0;
+  }
+
+  function dropTiles(art) {
+    var tiles = tilesFor(art);
+    if (!tiles || !tiles.layer) return;
+    if (tiles.layer.parentNode) tiles.layer.parentNode.removeChild(tiles.layer);
+    tiles.layer = null;
+    tiles.shown = {};
+  }
+
+  function placeTiles(art) {
+    var tiles = tilesFor(art);
+    var stage = art.closest("[data-osp-diagram], .osp-diagram-stage");
+    if (!tiles || !stage) return;
+    var info = tiles.info;
+    var a = art.getBoundingClientRect();
+    var held = art.naturalWidth;
+    if (!(a.width > 0) || !held) return;
+    if (a.width * (window.devicePixelRatio || 1) <= held * 1.1) {
+      dropTiles(art);
+      return;
+    }
+    if (!tiles.layer) {
+      tiles.layer = document.createElement("span");
+      tiles.layer.className = "osp-tiles";
+      tiles.layer.setAttribute("aria-hidden", "true");
+      art.parentNode.insertBefore(tiles.layer, art.nextSibling);
+    }
+    var layer = tiles.layer;
+    layer.style.left = art.offsetLeft + "px";
+    layer.style.top = art.offsetTop + "px";
+    /* Laid out in the tiles' own pixels and scaled as one. Sized as parts of
+       a picture this much smaller, each would be rounded, and zoomed in the
+       rounding shows as a gap between two of them. */
+    layer.style.width = info.width + "px";
+    layer.style.height = info.height + "px";
+    layer.style.transform = "scale(" + art.offsetWidth / info.width + ", " + art.offsetHeight / info.height + ")";
+
+    var box = stage.getBoundingClientRect();
+    var k = info.width / a.width;
+    var columns = Math.ceil(info.width / info.size);
+    var rows = Math.ceil(info.height / info.size);
+    function reach(edge, from, last) {
+      return Math.max(0, Math.min(last, Math.floor(((edge - from) * k) / info.size)));
+    }
+    var left = reach(Math.max(box.left, 0), a.left, columns - 1);
+    var right = reach(Math.min(box.right, window.innerWidth), a.left, columns - 1);
+    var top = reach(Math.max(box.top, 0), a.top, rows - 1);
+    var bottom = reach(Math.min(box.bottom, window.innerHeight), a.top, rows - 1);
+
+    var wanted = {};
+    var arriving = false;
+    function want(row, column) {
+      var at = row * columns + column;
+      wanted[at] = true;
+      if (!info.files[at]) return;
+      if (!tiles.shown[at]) layer.appendChild((tiles.shown[at] = oneTile(info, at, column, row)));
+      if (!tiles.shown[at].hasAttribute("data-osp-ready")) arriving = true;
+    }
+    for (var row = top; row <= bottom; row++) {
+      for (var column = left; column <= right; column++) want(row, column);
+    }
+    /* Once those in view are here, the ones around them, so that moving
+       sideways finds them waiting. */
+    if (!arriving && !saving) {
+      for (row = Math.max(0, top - 1); row <= Math.min(rows - 1, bottom + 1); row++) {
+        for (column = Math.max(0, left - 1); column <= Math.min(columns - 1, right + 1); column++) want(row, column);
+      }
+    }
+    /* Each is tens of megabytes once decoded, so those left behind go. */
+    var kept = Object.keys(tiles.shown);
+    for (var i = 0; i < kept.length && kept.length - i > TILES_KEPT; i++) {
+      if (wanted[kept[i]]) continue;
+      layer.removeChild(tiles.shown[kept[i]]);
+      delete tiles.shown[kept[i]];
+    }
+  }
+
+  function oneTile(info, at, column, row) {
+    var tile = document.createElement("img");
+    var x = column * info.size;
+    var y = row * info.size;
+    tile.alt = "";
+    tile.decoding = "async";
+    tile.draggable = false;
+    tile.style.left = x + "px";
+    tile.style.top = y + "px";
+    tile.style.width = Math.min(info.size, info.width - x) + "px";
+    tile.style.height = Math.min(info.size, info.height - y) + "px";
+    /* Unseen until it has arrived, and for good if it never does: the
+       picture underneath is there either way. */
+    tile.addEventListener("load", function () { 
+      tile.setAttribute("data-osp-ready", "");
+      tilesSoon();
+    });
+    tile.src = info.folder + info.files[at];
+    return tile;
+  }
+
+  var tiledArt = [];
+  var tilesDue = 0;
+  function tilesSoon() {
+    if (tilesDue || !tiledArt.length) return;
+    tilesDue = window.setTimeout(function () {
+      tilesDue = 0;
+      for (var i = 0; i < tiledArt.length; i++) placeTiles(tiledArt[i]);
+    }, 30);
+  }
+  document.addEventListener("osp-zoom", tilesSoon);
+  window.addEventListener("resize", tilesSoon, { passive: true });
+  window.addEventListener("scroll", tilesSoon, { passive: true, capture: true });
+
   /* Says that what a design shows has changed, for pins that sit on it. */
   function moved() {
     document.dispatchEvent(new CustomEvent("osp-zoom"));
@@ -1250,6 +1386,10 @@ export const CLIENT_SCRIPT = `(function () {
      makes zooming feel like looking closer rather than being moved. */
   function zoomer(stage, canvas, max, onChange) {
     var z = { s: 1, x: 0, y: 0 };
+    function limit() {
+      var art = canvas.firstElementChild;
+      return Math.max(max, art ? lifeSize(art) : 0);
+    }
     function paint() {
       canvas.style.transform = z.s === 1 && z.x === 0 && z.y === 0
         ? ""
@@ -1277,7 +1417,7 @@ export const CLIENT_SCRIPT = `(function () {
       var c = canvas.getBoundingClientRect();
       var box = stage.getBoundingClientRect();
       if (!(a.width > 0) || !(a.height > 0)) return;
-      var s = Math.max(1, Math.min(max, Math.min(box.width / a.width, box.height / a.height) / part));
+      var s = Math.max(1, Math.min(limit(), Math.min(box.width / a.width, box.height / a.height) / part));
       if (s === 1) return;
       /* The offsets are in the page's own pixels, which a zoomed page shows larger. */
       var k = canvas.offsetWidth ? c.width / canvas.offsetWidth : 1;
@@ -1301,7 +1441,7 @@ export const CLIENT_SCRIPT = `(function () {
         clientX = box.left + box.width / 2;
         clientY = box.top + box.height / 2;
       }
-      var next = Math.max(ZOOM_MIN, Math.min(max, z.s * factor));
+      var next = Math.max(ZOOM_MIN, Math.min(limit(), z.s * factor));
       var k = next / z.s;
       var px = clientX - left;
       var py = clientY - top;
@@ -1447,6 +1587,10 @@ export const CLIENT_SCRIPT = `(function () {
     picture.parentNode.classList.add("osp-zoom-picture");
     /* A long flow is shown so small that eight times is not yet life size. */
     makeZoomable(picture.parentNode, picture, picture.alt || "Design", ZOOM_MAX * 2);
+    if (tilesFor(picture)) {
+      tiledArt.push(picture);
+      picture.addEventListener("load", tilesSoon);
+    }
   }
 
   var viewer = null;
@@ -1510,6 +1654,7 @@ export const CLIENT_SCRIPT = `(function () {
       back: document.activeElement,
       z: null
     };
+    dropTiles(art);
     inner.appendChild(art);
     document.body.appendChild(shell);
     root.setAttribute("data-osp-viewing", "");
@@ -1528,6 +1673,7 @@ export const CLIENT_SCRIPT = `(function () {
     viewer = null;
     if (v.style === null) v.art.removeAttribute("style");
     else v.art.setAttribute("style", v.style);
+    dropTiles(v.art);
     v.home.appendChild(v.art);
     v.home.style.height = "";
     if (v.shell.parentNode) v.shell.parentNode.removeChild(v.shell);

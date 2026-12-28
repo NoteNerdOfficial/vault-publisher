@@ -1,6 +1,7 @@
 import { relativeTo } from "./assets";
 import { hashContent } from "./incremental";
 import { SHOWN_HEIGHT, SHOWN_WIDTH, ZOOMABLE } from "../render/enlargeDesigns";
+import { TiledDesign, dataUrlBytes, tilesOf } from "../render/designTiles";
 
 /**
  * Pictures that plugins draw into a `<canvas>`.
@@ -17,7 +18,7 @@ import { SHOWN_HEIGHT, SHOWN_WIDTH, ZOOMABLE } from "../render/enlargeDesigns";
  */
 
 export interface CanvasImage {
-  /** Where the PNG goes in the published site. */
+  /** Where the picture goes in the published site. */
   path: string;
   content: ArrayBuffer;
 }
@@ -35,9 +36,14 @@ export function emptyCanvasImageStats(): CanvasImageStats {
   return { captured: 0, blank: 0, failed: [] };
 }
 
+const FOLDER = "assets/generated/";
+
+/** Set on the picture of a very large design: its tiles, for the site script. */
+export const TILES = "data-osp-tiles";
+
 /** Where a picture read from a canvas lives in the published site. */
-export function canvasImageUrl(content: ArrayBuffer): string {
-  return `assets/generated/canvas-${hashContent(content).replace(":", "-")}.png`;
+export function canvasImageUrl(content: ArrayBuffer, extension = "png"): string {
+  return `${FOLDER}canvas-${hashContent(content).replace(":", "-")}.${extension}`;
 }
 
 interface CanvasImageHost {
@@ -91,10 +97,26 @@ export function captureCanvases(
     img.setAttribute("width", String(width));
     img.setAttribute("height", String(height));
     img.setAttribute("loading", "lazy");
+    const tiles = tilesOf(canvas);
+    if (tiles) img.setAttribute(TILES, publishTiles(tiles, fromUrl, host));
     canvas.replaceWith(img);
     stats.captured++;
   }
   return stats;
+}
+
+/** Queues a design's tiles, and describes them for the page that shows them. */
+function publishTiles(design: TiledDesign, fromUrl: string, host: CanvasImageHost): string {
+  const files = design.tiles.map((tile) => {
+    if (!tile) return 0;
+    const path = canvasImageUrl(tile.content, tile.extension);
+    host.want({ path, content: tile.content });
+    return path.slice(FOLDER.length);
+  });
+  const { width, height, size, life } = design;
+  // The folder on its own, since every tile is in it.
+  const folder = relativeTo(fromUrl, `${FOLDER}x`).slice(0, -1);
+  return JSON.stringify({ width, height, size, life: Math.round(life), folder, files });
 }
 
 /**
@@ -147,13 +169,4 @@ function describe(canvas: HTMLCanvasElement): string {
   if (own) return own;
   const labelled = canvas.closest("[aria-label]");
   return labelled?.getAttribute("aria-label") ?? "";
-}
-
-function dataUrlBytes(url: string): ArrayBuffer {
-  const comma = url.indexOf(",");
-  if (!url.startsWith("data:image/png") || comma < 0) return new ArrayBuffer(0);
-  const binary = atob(url.slice(comma + 1));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes.buffer;
 }

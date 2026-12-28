@@ -22,6 +22,7 @@ beforeAll(() => {
     `<div class="mermaid" id="empty"></div>` +
     `<span class="internal-embed dc-embed" id="flow"><img class="osp-canvas-image osp-zoomable" src="flow.png" alt="Checkout flow" width="700" height="90"></span>` +
     `<span class="internal-embed dc-embed" id="small"><img class="osp-canvas-image" src="small.png" alt="Button" width="200" height="90"></span>` +
+    `<span class="internal-embed dc-embed" id="huge"><img class="osp-canvas-image osp-zoomable" src="huge.png" alt="Whole app" width="700" height="700" data-osp-tiles='{"width":9000,"height":9000,"size":3000,"life":9000,"folder":"../t/","files":[0,"b.png","c.png","d.png","e.png","f.png","g.png","h.png","i.png"]}'></span>` +
     `<button id="elsewhere" type="button">elsewhere</button>` +
     `</article>`;
   new Function(CLIENT_SCRIPT)();
@@ -301,5 +302,70 @@ describe("a design drawn larger than it is shown", () => {
     press("Escape");
     expect(document.querySelector(".osp-diagram-viewer")).toBeNull();
     host.remove();
+  });
+});
+
+describe("the tiles of a very large design", () => {
+  const huge = () => document.getElementById("huge") as HTMLElement;
+  const art = () => document.querySelector<HTMLImageElement>('img[alt="Whole app"]')!;
+  const tiles = () => Array.from(document.querySelectorAll<HTMLImageElement>(".osp-tiles img")).map((t) => t.getAttribute("src"));
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
+  const box = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top }) as DOMRect;
+  /** Puts the picture at a place and size, seen through a frame 700 across. */
+  const look = async (left: number, top: number, width: number) => {
+    art().getBoundingClientRect = () => box(left, top, width, width);
+    document.dispatchEvent(new CustomEvent("osp-zoom"));
+    await wait();
+  };
+
+  beforeAll(() => {
+    huge().getBoundingClientRect = () => box(0, 0, 700, 700);
+    Object.defineProperty(art(), "naturalWidth", { value: 1400 });
+    Object.defineProperty(art(), "offsetWidth", { value: 700 });
+  });
+
+  it("fetches none until the picture runs out of detail", async () => {
+    await look(0, 0, 1400);
+    expect(tiles()).toEqual([]);
+  });
+
+  it("fetches only the ones in view at first, and none where nothing is drawn", async () => {
+    await look(-3300, 0, 9000);
+    expect(tiles()).toEqual(["../t/b.png"]);
+    await look(0, 0, 700);
+    await look(0, 0, 9000);
+    expect(tiles()).not.toContain("../t/0");
+  });
+
+  it("fetches the ones around the view once those in it have arrived", async () => {
+    await look(-3300, -3300, 9000);
+    expect(tiles()).toContain("../t/e.png");
+    expect(tiles()).not.toContain("../t/i.png");
+    document.querySelectorAll(".osp-tiles img").forEach((t) => t.dispatchEvent(new Event("load")));
+    await wait();
+    expect(tiles()).toHaveLength(8);
+  });
+
+  it("leaves the picture first in its canvas, and takes the tiles away again", async () => {
+    await look(-3000, -3000, 9000);
+    expect(art().parentElement!.firstElementChild).toBe(art());
+    await look(0, 0, 700);
+    expect(document.querySelector(".osp-tiles")).toBeNull();
+  });
+
+  it("goes full screen and back without leaving tiles behind", async () => {
+    await look(-3000, -3000, 9000);
+    tap(act("expand", huge()));
+    expect(document.querySelector(".osp-tiles")).toBeNull();
+    press("Escape");
+    expect(huge().querySelector(".osp-diagram-canvas")!.firstElementChild).toBe(art());
+  });
+
+  it("zooms past life size, however small it is shown", () => {
+    for (let i = 0; i < 40; i++) tap(act("zoomIn", huge()));
+    const scale = Number(/scale\(([\d.]+)\)/.exec(art().parentElement!.style.transform)![1]);
+    expect(scale).toBeCloseTo((9000 * 1.5) / 700, 2);
+    tap(act("reset", huge()));
   });
 });

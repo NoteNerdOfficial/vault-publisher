@@ -108,8 +108,17 @@ as a user flow, is saved at a higher resolution than it is shown at, and the
 published page gives it the same zoom, pan and full screen controls as a
 [diagram](#reading-a-published-page). The picture is at most 8192 pixels on
 its longest side when it is enlarged, and 24 megapixels in all, so expect a
-file of several megabytes for a large one. An embed that plays a prototype is
-published as before, without the controls.
+file of several megabytes for a large one.
+
+A design too large for that to show at life size, such as one 15,000 pixels
+square, is also cut into tiles, and the page fetches the ones in view as it
+is zoomed. They are drawn at up to twice life size, within 400 megapixels and
+about 60 MB for each design, and add around ten seconds to a build at that
+size. This needs Design Canvas 0.8.2 or later. With an earlier version the
+design publishes as the one picture.
+
+An embed that plays a prototype is published as a still picture, without the
+controls, unless its frame is large enough to need tiles.
 
 ## What decides whether a note is published
 

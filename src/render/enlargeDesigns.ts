@@ -39,6 +39,17 @@ export const DEFAULT_ENLARGE: EnlargeOptions = {
   pollMs: 25,
 };
 
+/** The widest a picture of this shape may be drawn, in CSS pixels. */
+export function roomFor(aspect: number, options: EnlargeOptions, dpr: number): number {
+  return Math.floor(
+    Math.min(
+      options.maxSide,
+      options.maxSide / aspect,
+      Math.sqrt(options.maxArea / aspect),
+    ) / dpr,
+  );
+}
+
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
@@ -75,14 +86,7 @@ export async function enlargeDesigns(
     const asked = embed.getAttribute("width");
     if (asked === null && width < embed.clientWidth - 1) continue;
 
-    const aspect = height / width;
-    const room = Math.floor(
-      Math.min(
-        options.maxSide,
-        options.maxSide / aspect,
-        Math.sqrt(options.maxArea / aspect),
-      ) / dpr,
-    );
+    const room = roomFor(height / width, options, dpr);
     if (room < width * ZOOM_WORTH) {
       // Already about as large as a picture may be, as a very tall design is
       // at the width of a column. No sharper, but still worth a closer look.

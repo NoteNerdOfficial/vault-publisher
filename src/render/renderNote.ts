@@ -3,6 +3,7 @@ import { DEFAULT_SETTLE, SettleOptions, SettleResult, waitForSettle } from "./se
 import { NormalizeStats, normalizeParagraphNesting } from "../publish/normalize";
 import type { BasesStats } from "../publish/bases";
 import { enlargeDesigns } from "./enlargeDesigns";
+import { tileDesigns } from "./designTiles";
 import { BasesCaptureResult, captureBasesInView } from "./basesCapture";
 
 /**
@@ -171,6 +172,15 @@ export async function renderMarkdownToHtml(
     }
 
     settle =await waitForSettle(container, { ...DEFAULT_SETTLE, ...options.settle });
+
+    if (options.enlargeDesigns) {
+      try {
+        await tileDesigns(container);
+      } catch (e) {
+        // The one picture still publishes, only not as sharp up close.
+        console.warn("vault-publisher: could not cut a large design into tiles", e);
+      }
+    }
 
     // Last thing before the synchronous stretch that ends in serializing: an
     // enlarged design shrinks back to the note a frame or two after this.

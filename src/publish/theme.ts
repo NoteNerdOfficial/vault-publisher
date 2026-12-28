@@ -903,6 +903,24 @@ body {
 .osp-diagram-canvas > .osp-canvas-image { display: block; margin: 0; }
 .osp-zoom-picture > .osp-diagram-canvas { max-width: 100%; }
 
+/* The sharp tiles of a very large design, over its picture. A tile brings
+   the page's colour with it, or anything see-through would be drawn twice.
+   Not quite to its edge, where it would show as a line between two tiles.
+   Clicks go to the picture, which is what a comment is pinned to. */
+.osp-zoom-picture > .osp-diagram-canvas,
+.osp-diagram-stage .osp-diagram-canvas { position: relative; }
+.osp-tiles { position: absolute; display: block; transform-origin: 0 0; pointer-events: none; }
+.osp-diagram-canvas > .osp-tiles > img {
+  position: absolute;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(var(--osp-bg), var(--osp-bg)) center / calc(100% - 6px) calc(100% - 6px) no-repeat;
+  opacity: 0;
+}
+.osp-diagram-canvas > .osp-tiles > img[data-osp-ready] { opacity: 1; }
+
 .osp-diagram-tools {
   position: absolute;
   top: 0.25rem;
