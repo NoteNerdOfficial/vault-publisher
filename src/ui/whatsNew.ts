@@ -25,6 +25,33 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.4.8",
+    title: "Very large designs stay sharp",
+    lede: "A Design Canvas design too big for one picture, such as one 15,000 pixels square, can now be zoomed on the published page without going blurry.",
+    points: [
+      {
+        title: "Detail where you look",
+        text: "The page opens with one picture of the whole design, and fetches sharp pieces of the part in view as you zoom in.",
+      },
+      {
+        title: "Large prototype frames zoom too",
+        text: "A very large frame that plays a prototype is published as a picture with the zoom controls. Smaller ones publish as before.",
+      },
+      {
+        title: "Longer builds, larger sites",
+        text: "Expect around ten more seconds and up to 60 MB for each very large design. Other designs are not affected.",
+      },
+      {
+        title: "Needs Design Canvas 0.8.2",
+        text: "Update both plugins, then publish again. With an earlier Design Canvas, designs publish as they did.",
+      },
+    ],
+    link: {
+      text: "Read about pictures other plugins draw",
+      url: "https://github.com/NoteNerdOfficial/vault-publisher#pictures-other-plugins-draw",
+    },
+  },
+  {
     version: "0.4.7",
     title: "Comments stay put on designs",
     lede: "A comment on a published design now stays on the spot it was left on, however the design is zoomed.",
