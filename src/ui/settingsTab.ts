@@ -346,6 +346,16 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
    */
   private scopeWatchers: Array<() => void> = [];
 
+  /**
+   * The comments status on each added folder. The comment switches redraw the
+   * panel; the password and the repository, which can stop sharing, do not.
+   */
+  private commentWatchers: Array<() => void> = [];
+
+  private refreshCommentsStatus(): void {
+    for (const update of this.commentWatchers) update();
+  }
+
   /** Brings everything that reads the scope settings up to date. */
   private refreshScope(): void {
     this.refreshActions();
@@ -417,6 +427,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
     // The hook for the stacked layout of rows holding several fields.
     containerEl.addClass("osp-settings-tab");
     this.scopeWatchers = [];
+    this.commentWatchers = [];
 
     this.renderLegacyNotice(containerEl);
     this.renderActions(containerEl);
@@ -975,6 +986,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
             github.owner = value.trim();
             await this.host.saveSettings();
             this.refreshActions();
+            this.refreshCommentsStatus();
           }),
       )
       .addText((text) =>
@@ -985,6 +997,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
             github.repo = value.trim();
             await this.host.saveSettings();
             this.refreshActions();
+            this.refreshCommentsStatus();
           }),
       );
 
@@ -2407,6 +2420,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
             if (value.includes("\u2022")) return;
             this.host.setPublishPassword(value.trim());
             await this.host.saveSettings();
+            this.refreshCommentsStatus();
           });
       });
 
@@ -3379,6 +3393,7 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
           .setValue(row.at)
           .onChange(async (value) => change({ at: value.trim() }));
       });
+      this.commentsStatus(setting.controlEl);
       setting.addExtraButton((button) =>
         button
           .setIcon("upload")
@@ -3399,6 +3414,59 @@ export class VaultPublisherSettingsTab extends PluginSettingTab {
       );
       describe();
     });
+  }
+
+  /**
+   * Whether a publish carries comments, beside the button that starts one,
+   * and a way to the switch that decides it.
+   *
+   * The preview has a switch of its own for the same overlay, and one folder's
+   * publish says nothing about comments, so a site that went out without them
+   * looked like a fault. Read from what `publish` reads, `onPublish` alone:
+   * the preview's switch hides the published one without turning it off.
+   */
+  private commentsStatus(parent: HTMLElement): void {
+    const overlay = this.host.settings.commentOverlay;
+    const link = parent.createEl("button", {
+      cls: "osp-comments-status",
+      attr: { type: "button" },
+    });
+    const update = () => {
+      const writable =
+        overlay.publishComments || (overlay.shareThroughIssues && !this.sharingBlocker());
+      const [state, meaning] = overlay.onPublish
+        ? writable
+          ? ["on", "Readers can read and write comments on the published site."]
+          : ["read only", "Readers can read comments on the published site, not write them."]
+        : overlay.enabled
+          ? ["preview only", "Comments are in your preview, not on the published site."]
+          : ["off", "Comments are not in your preview or on the published site."];
+      link.textContent = `Comments: ${state}`;
+      link.setAttribute("aria-label", `Comments: ${state}. ${meaning} Click to go to the setting.`);
+    };
+    update();
+    this.commentWatchers.push(update);
+    link.addEventListener("click", () => {
+      // The published switch is only drawn while the preview's is on.
+      if (overlay.enabled) {
+        this.reveal("Include in the published site", "Comments and editing");
+      } else {
+        this.reveal("Include comment and edit tools");
+      }
+    });
+  }
+
+  /** Scrolls to a row by its name, opening the section it is in. */
+  private reveal(name: string, section?: string): void {
+    if (section) {
+      this.sectionState.set(section, true);
+      this.display();
+    }
+    const names = Array.from(this.containerEl.querySelectorAll(".setting-item-name"));
+    names
+      .find((node) => node.textContent === name)
+      ?.closest(".setting-item")
+      ?.scrollIntoView({ block: "center" });
   }
 
   private section(root: HTMLElement, name: string, openByDefault: boolean): HTMLElement {

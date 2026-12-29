@@ -183,6 +183,26 @@
   margin: 0;
 }
 
+/* Whether a publish carries comments, beside the button that starts one. It
+   goes to a setting, so it reads as a link and not as one more action. */
+.osp-settings-tab .setting-item.osp-extra-publish > .setting-item-control > button.osp-comments-status {
+  /* Not the full line a narrow panel gives a button: it stays by the arrow. */
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  padding: var(--size-2-1) var(--size-2-2);
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+  cursor: var(--cursor-link);
+}
+.osp-settings-tab .setting-item.osp-extra-publish > .setting-item-control > button.osp-comments-status:hover {
+  color: var(--text-accent);
+  text-decoration: underline;
+}
+
 /* --- collapsible sections --------------------------------------------- */
 
 /* The panel is long enough that finding a section matters more than seeing

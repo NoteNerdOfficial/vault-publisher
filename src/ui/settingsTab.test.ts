@@ -1530,3 +1530,78 @@ describe("keeping the actions in step with the setup below them", () => {
     expect(button(root, "Build a preview")?.disabled).toBe(false);
   });
 });
+
+/**
+ * The same overlay has one switch for the preview and one for the published
+ * site, and a row publishing one folder is where mixing them up shows.
+ */
+describe("the comments status on an added folder", () => {
+  type Overlay = Parameters<typeof host>[0] extends infer O | undefined
+    ? O extends { overlay?: infer V } ? V : never
+    : never;
+
+  function panel(overlay: Overlay, github = {}): HTMLElement {
+    const settings = host({ site: { folder: "notes" }, overlay, github });
+    settings.settings.extraPublishes = [{ folder: "deck", at: "deck" }];
+    const tab = new VaultPublisherSettingsTab(app(), settings);
+    tab.display();
+    return tab.containerEl;
+  }
+  const status = (root: HTMLElement) =>
+    root.querySelector<HTMLButtonElement>(".osp-extra-publish .osp-comments-status");
+
+  it("says what a publish does, not what the preview does", () => {
+    const says = (overlay: Overlay, github = {}) => status(panel(overlay, github))?.textContent;
+    expect(says({ enabled: false })).toBe("Comments: off");
+    expect(says({ enabled: true })).toBe("Comments: preview only");
+    expect(says({ enabled: true, onPublish: true })).toBe("Comments: read only");
+    expect(says({ enabled: true, onPublish: true, publishComments: true })).toBe("Comments: on");
+    expect(says({ enabled: true, onPublish: true, shareThroughIssues: true })).toBe("Comments: on");
+    // Sharing that cannot work leaves the site read only.
+    expect(
+      says({ enabled: true, onPublish: true, shareThroughIssues: true }, { private: true }),
+    ).toBe("Comments: read only");
+    // The preview's switch hides the published one without turning it off.
+    expect(says({ enabled: false, onPublish: true })).toBe("Comments: read only");
+  });
+
+  // A password on a public repository stops sharing, and typing one does not
+  // redraw the panel.
+  it("follows a password as it is typed", async () => {
+    const settings = host({
+      site: { folder: "notes" },
+      overlay: { enabled: true, onPublish: true, shareThroughIssues: true },
+    });
+    settings.settings.extraPublishes = [{ folder: "deck", at: "deck" }];
+    settings.setPublishPassword = (value) => {
+      settings.settings.publishPassword = value;
+    };
+    const tab = new VaultPublisherSettingsTab(app(), settings);
+    tab.display();
+    expect(status(tab.containerEl)?.textContent).toBe("Comments: on");
+    const field = row(tab.containerEl, "Password for the published site")?.querySelector("input");
+    if (!field) throw new Error("no password field");
+    field.value = "example";
+    field.dispatchEvent(new Event("input"));
+    field.dispatchEvent(new Event("change"));
+    await settle();
+    expect(status(tab.containerEl)?.textContent).toBe("Comments: read only");
+  });
+
+  it("goes to the switch that is there to be changed", () => {
+    const seen: string[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.querySelector(".setting-item-name")?.textContent ?? "");
+    };
+    try {
+      const root = panel({ enabled: true });
+      status(root)?.click();
+      expect(row(root, "Include in the published site")?.closest("details")?.hasAttribute("open")).toBe(true);
+      status(panel({ enabled: false }))?.click();
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+    expect(seen).toEqual(["Include in the published site", "Include comment and edit tools"]);
+  });
+});

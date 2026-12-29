@@ -367,6 +367,10 @@ front page is its own README, index or home note, or the generated overview
 when it has none. The row shows the address it will have, or what stops it:
 two rows at one site path, or a row naming the main site's own folder.
 
+Each row also says whether its publish carries comments: `Comments: on`,
+`read only`, `preview only` or `off`. Click it to go to the switch that decides,
+which is one for the whole site.
+
 **Publish sends every site.** Each is built and checked first, so a problem
 in any of them stops the publish before anything is committed; then each is
 committed into its own path. The upload button on a row publishes that
